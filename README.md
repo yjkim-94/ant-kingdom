@@ -16,4 +16,5 @@ npm run build:single # 휴대폰 확인용 단일 HTML(dist-single: 게임, dist
 - `src/sim`은 PixiJS, React, DOM을 참조하지 않는다(테스트로 강제).
 - 수치는 `src/config`에 둔다. 모두 임시값이다.
 - 개발 계획: `docs/개발계획.md`
+- 개미굴과 생태 조사: `docs/개미-생태-조사.md`
 - M0 결과: `docs/M0-결과.md`
