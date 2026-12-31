@@ -1,54 +1,21 @@
 import { Container, Sprite, Texture } from "pixi.js";
 import { M0 } from "../config/m0";
-import type { DemoWorld, Rock } from "../sim/world/demoWorld";
-import type { Grid } from "../sim/world/grid";
+import { type Grid, Terrain } from "../sim/world/grid";
+import type { Rock, Root, Water } from "../sim/world/world";
+import { NOISE, noise, splineWeights } from "./field";
 
 const T = M0.render.texelsPerCell;
 const C = M0.render.chunkCells;
 const SIZE = T * C;
 /** 부드럽게 만든 굴 값이 이보다 크면 빈 공간으로 그린다. */
 const EDGE = 0.42;
-
-// 3차 B-스플라인 가중치: 격자의 계단을 곡선 경계로 바꾼다.
-const WEIGHTS = Array.from({ length: T }, (_, i) => {
-  const u = (i + 0.5) / T - 0.5;
-  const t = u < 0 ? u + 1 : u;
-  const w = [(1 - t) ** 3 / 6, (3 * t ** 3 - 6 * t * t + 4) / 6, (-3 * t ** 3 + 3 * t * t + 3 * t + 1) / 6, t ** 3 / 6];
-  const slope = [-((1 - t) ** 2) / 2, (3 * t * t - 4 * t) / 2, (-3 * t * t + 2 * t + 1) / 2, (t * t) / 2];
-  return { from: u < 0 ? -2 : -1, w, slope };
-});
-
-const NOISE = 256;
-const noise = makeNoise();
-function makeNoise(): Float32Array {
-  const out = new Float32Array(NOISE * NOISE);
-  const hash = (x: number, y: number) => {
-    let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263);
-    h = Math.imul(h ^ (h >>> 13), 1274126177);
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-  };
-  for (const [period, amp] of [[64, 0.4], [16, 0.3], [4, 0.18], [1, 0.12]] as const) {
-    const n = NOISE / period;
-    for (let y = 0; y < NOISE; y++)
-      for (let x = 0; x < NOISE; x++) {
-        const fx = x / period;
-        const fy = y / period;
-        const x0 = Math.floor(fx);
-        const y0 = Math.floor(fy);
-        const s = (v: number) => v * v * (3 - 2 * v);
-        const u = s(fx - x0);
-        const v = s(fy - y0);
-        const g = (a: number, b: number) => hash((a % n) + period * 977, b % n);
-        out[y * NOISE + x]! +=
-          amp *
-          ((g(x0, y0) * (1 - u) + g(x0 + 1, y0) * u) * (1 - v) + (g(x0, y0 + 1) * (1 - u) + g(x0 + 1, y0 + 1) * u) * v);
-      }
-  }
-  return out;
-}
+const WEIGHTS = splineWeights(T);
 
 const SOIL = [98, 64, 40];
 const DEEP = [48, 30, 20];
+// 굳기에 따른 색 변화: 무른 흙은 붉고 밝게, 단단한 흙은 회색으로
+const SOFT = [26, 10, 0];
+const HARD = [-6, 4, 14];
 const FLOOR = [158, 106, 62];
 const HOLLOW = [58, 34, 20];
 const RIM = [196, 142, 86];
@@ -60,6 +27,13 @@ interface Chunk {
   texture: Texture;
 }
 
+export interface TerrainSource {
+  grid: Grid;
+  rocks: Rock[];
+  roots?: Root[];
+  waters?: Water[];
+}
+
 /** 지형을 구역별 텍스처로 굽고, 바뀐 구역만 다시 그린다. */
 export class TerrainView {
   readonly view = new Container();
@@ -67,14 +41,13 @@ export class TerrainView {
   lastPatchMs = 0;
   readonly buildMs: number;
   private readonly grid: Grid;
-  private readonly rocks: Rock[];
   private readonly chunks: Chunk[] = [];
   private readonly image = new ImageData(SIZE, SIZE);
   private readonly rows = new Float32Array(SIZE * (C + 4));
+  private readonly hardRows = new Float32Array(SIZE * (C + 4));
 
-  constructor(world: DemoWorld) {
-    this.grid = world.grid;
-    this.rocks = world.rocks;
+  constructor(private readonly source: TerrainSource) {
+    this.grid = source.grid;
     const t0 = performance.now();
     for (let cy = 0; cy * C < this.grid.height; cy++)
       for (let cx = 0; cx * C < this.grid.width; cx++) {
@@ -110,8 +83,16 @@ export class TerrainView {
     return this.grid.inside(x, y) && this.grid.dug[this.grid.index(x, y)] ? 1 : 0;
   }
 
+  /** 굳기를 -1(무름)~1(단단함)로 바꾼 값 */
+  private hard(x: number, y: number): number {
+    const { grid } = this;
+    const cx = Math.min(grid.width - 1, Math.max(0, x));
+    const cy = Math.min(grid.height - 1, Math.max(grid.surfaceY, y));
+    return (grid.hardness[grid.index(cx, cy)]! - 128) / 80;
+  }
+
   private paint({ cx, cy, ctx }: Chunk): void {
-    const { grid, rows, image } = this;
+    const { grid, rows, hardRows, image } = this;
     const data = image.data;
     for (let r = 0; r < C + 4; r++)
       for (let px = 0; px < SIZE; px++) {
@@ -120,6 +101,8 @@ export class TerrainView {
         const y = cy * C + r - 2;
         rows[r * SIZE + px] =
           this.open(x, y) * w[0]! + this.open(x + 1, y) * w[1]! + this.open(x + 2, y) * w[2]! + this.open(x + 3, y) * w[3]!;
+        hardRows[r * SIZE + px] =
+          this.hard(x, y) * w[0]! + this.hard(x + 1, y) * w[1]! + this.hard(x + 2, y) * w[2]! + this.hard(x + 3, y) * w[3]!;
       }
     for (let py = 0; py < SIZE; py++) {
       const { from, w, slope: ws } = WEIGHTS[py % T]!;
@@ -152,9 +135,13 @@ export class TerrainView {
           B = HOLLOW[2]! + (FLOOR[2]! - HOLLOW[2]!) * m;
         } else {
           const shade = 0.62 + n * 0.45 + n2 * 0.35;
-          R = (SOIL[0]! + (DEEP[0]! - SOIL[0]!) * depth) * shade;
-          G = (SOIL[1]! + (DEEP[1]! - SOIL[1]!) * depth) * shade;
-          B = (SOIL[2]! + (DEEP[2]! - SOIL[2]!) * depth) * shade;
+          const hard =
+            hardRows[r + px]! * w[0]! + hardRows[r + SIZE + px]! * w[1]! + hardRows[r + 2 * SIZE + px]! * w[2]! + hardRows[r + 3 * SIZE + px]! * w[3]!;
+          const tint = hard < 0 ? SOFT : HARD;
+          const k = Math.min(1.2, Math.abs(hard)) * (1 - depth * 0.4);
+          R = (SOIL[0]! + (DEEP[0]! - SOIL[0]!) * depth + tint[0]! * k) * shade;
+          G = (SOIL[1]! + (DEEP[1]! - SOIL[1]!) * depth + tint[1]! * k) * shade;
+          B = (SOIL[2]! + (DEEP[2]! - SOIL[2]!) * depth + tint[2]! * k) * shade;
           const rim = Math.max(0, 1 - (EDGE - f) / 0.2) * (slope < 0 ? 0.75 : 0.35);
           R += (RIM[0]! - R) * rim;
           G += (RIM[1]! - G) * rim;
@@ -170,7 +157,13 @@ export class TerrainView {
     ctx.save();
     ctx.scale(T, T);
     ctx.translate(-cx * C, -cy * C);
-    for (const rock of this.rocks) drawRock(ctx, rock);
+    const { rocks, roots = [], waters = [] } = this.source;
+    for (const water of waters) drawWater(ctx, water);
+    for (const root of roots) drawRoot(ctx, root);
+    for (const rock of rocks) drawRock(ctx, rock);
+    for (let y = cy * C - 1; y <= (cy + 1) * C; y++)
+      for (let x = cx * C - 1; x <= (cx + 1) * C; x++)
+        if (grid.inside(x, y) && grid.terrain[grid.index(x, y)] === Terrain.Deposit && !grid.dug[grid.index(x, y)]) drawNuggets(ctx, x, y);
     ctx.restore();
   }
 }
@@ -219,8 +212,84 @@ function drawRock(ctx: CanvasRenderingContext2D, { x, y, r, tilt }: Rock): void 
   ctx.restore();
 }
 
-/** 하늘과 풀. 지표면은 M1에서 정식 지형으로 바꾼다. */
-export function createSurface(grid: Grid): { back: Sprite; front: Sprite } {
+function drawWater(ctx: CanvasRenderingContext2D, { x, y, rx, ry }: Water): void {
+  const oval = (k: number, fill: string | CanvasGradient) => {
+    ctx.beginPath();
+    for (let i = 0; i <= 28; i++) {
+      const a = (i / 28) * Math.PI * 2;
+      const wobble = k * (1 + 0.05 * Math.sin(a * 3 + x) + 0.03 * Math.sin(a * 5 + y));
+      ctx[i ? "lineTo" : "moveTo"](x + Math.cos(a) * rx * wobble, y + Math.sin(a) * ry * wobble);
+    }
+    ctx.fillStyle = fill;
+    ctx.fill();
+  };
+  oval(1.2, "#1a110b66");
+  oval(1.08, "#1a110bcc");
+  const g = ctx.createLinearGradient(0, y - ry, 0, y + ry);
+  g.addColorStop(0, "#7fb4bd");
+  g.addColorStop(0.16, "#4b8292");
+  g.addColorStop(1, "#1d3f4f");
+  oval(1, g);
+  ctx.strokeStyle = "#cfeef055";
+  ctx.lineWidth = 0.09;
+  for (const [dx, dy, len] of [[-0.35, -0.45, 0.5], [0.25, -0.2, 0.35], [-0.15, 0.15, 0.3]] as const) {
+    ctx.beginPath();
+    ctx.moveTo(x + dx * rx, y + dy * ry);
+    ctx.lineTo(x + (dx + len) * rx, y + dy * ry);
+    ctx.stroke();
+  }
+}
+
+function drawRoot(ctx: CanvasRenderingContext2D, root: Root): void {
+  ctx.lineCap = "round";
+  for (const [color, grow, shift] of [["#1e120baa", 0.22, 0.08], ["#7b5735", 0, 0], ["#a98255", -0.3, -0.07]] as const)
+    for (let i = 1; i < root.length; i++) {
+      const a = root[i - 1]!;
+      const b = root[i]!;
+      const w = 0.75 * (1 - i / (root.length + 1)) + 0.14 + grow;
+      if (w <= 0.05) continue;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(a.x + shift, a.y);
+      ctx.lineTo(b.x + shift, b.y);
+      ctx.stroke();
+      if (grow === 0 && i % 3 === 0) {
+        const side = i % 2 ? 1 : -1;
+        ctx.lineWidth = 0.13;
+        ctx.beginPath();
+        ctx.moveTo(b.x, b.y);
+        ctx.quadraticCurveTo(b.x + side * 0.7, b.y + 0.3, b.x + side * 1.2, b.y + 1.3);
+        ctx.stroke();
+      }
+    }
+}
+
+/** 매장 자원 한 칸: 호박색 알갱이 */
+function drawNuggets(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  for (let k = 0; k < 3; k++) {
+    const n = noise[(x * 131 + y * 977 + k * 409) % noise.length]!;
+    const m = noise[(x * 577 + y * 211 + k * 797) % noise.length]!;
+    const px = x + 0.5 + (n - 0.5) * 1.3;
+    const py = y + 0.5 + (m - 0.5) * 1.3;
+    const r = 0.2 + n * 0.16;
+    ctx.beginPath();
+    ctx.ellipse(px + 0.03, py + 0.05, r * 1.25, r, n * 6, 0, 7);
+    ctx.fillStyle = "#1e120baa";
+    ctx.fill();
+    const g = ctx.createRadialGradient(px - r * 0.3, py - r * 0.4, 0, px, py, r * 1.1);
+    g.addColorStop(0, "#ffe9a6");
+    g.addColorStop(0.45, "#e8a33a");
+    g.addColorStop(1, "#8a4c12");
+    ctx.beginPath();
+    ctx.ellipse(px, py, r * 1.1, r * 0.85, n * 6, 0, 7);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+}
+
+/** 하늘과 풀. 지표가 뚫리면 refresh로 입구 앞의 풀을 비운다. */
+export function createSurface(grid: Grid): { back: Sprite; front: Sprite; refresh: () => void } {
   const S = 20;
   const H = grid.surfaceY + 2;
   const make = (draw: (c: CanvasRenderingContext2D) => void) => {
@@ -232,12 +301,19 @@ export function createSurface(grid: Grid): { back: Sprite; front: Sprite } {
     draw(c);
     const s = new Sprite(Texture.from(canvas));
     s.setSize(grid.width, H);
-    return s;
+    const refresh = () => {
+      c.clearRect(0, 0, grid.width, H);
+      draw(c);
+      s.texture.source.update();
+    };
+    return { s, refresh };
   };
+  const hole = (x: number) => grid.dug[grid.index(Math.min(grid.width - 1, Math.max(0, Math.floor(x))), grid.surfaceY)] === 1;
   const rand = (i: number) => noise[(i * 7919) % noise.length]! * 1.6 - 0.3;
-  const blades = (c: CanvasRenderingContext2D, count: number, base: number, tall: number, colors: string[]) => {
+  const blades = (c: CanvasRenderingContext2D, count: number, base: number, tall: number, colors: string[], skip?: (x: number) => boolean) => {
     for (let i = 0; i < count; i++) {
       const x = ((i + rand(i + 3)) / count) * grid.width;
+      if (skip?.(x)) continue;
       const h = tall * (0.45 + rand(i * 3 + 11));
       const lean = (rand(i * 5 + 29) - 0.5) * h * 0.9;
       c.beginPath();
@@ -249,8 +325,7 @@ export function createSurface(grid: Grid): { back: Sprite; front: Sprite } {
     }
   };
   const y = grid.surfaceY;
-  return {
-    back: make((c) => {
+  const back = make((c) => {
       const g = c.createLinearGradient(0, 0, 0, y);
       g.addColorStop(0, "#a9d6dd");
       g.addColorStop(0.7, "#cfe6b4");
@@ -261,17 +336,17 @@ export function createSurface(grid: Grid): { back: Sprite; front: Sprite } {
       blades(c, 360, y + 0.4, 3.2, ["#5f9540", "#6fa548", "#4f8436"]);
       c.fillStyle = "#6b4a2b";
       c.fillRect(0, y + 0.1, grid.width, 2);
-    }),
-    front: make((c) => {
+  });
+  const front = make((c) => {
       c.fillStyle = "#4f7f33";
       for (let i = 0; i < 260; i++) {
         const x = (i / 260) * grid.width;
-        if (Math.abs(x - 65) < 2.6) continue;
+        if (hole(x)) continue;
         c.beginPath();
         c.ellipse(x, y + 0.35, 0.5, 0.35 + rand(i) * 0.25, 0, 0, 7);
         c.fill();
       }
-      blades(c, 210, y + 0.55, 0.9, ["#6da544", "#5a9139", "#83b957"]);
-    }),
-  };
+      blades(c, 210, y + 0.55, 0.9, ["#6da544", "#5a9139", "#83b957"], hole);
+  });
+  return { back: back.s, front: front.s, refresh: front.refresh };
 }

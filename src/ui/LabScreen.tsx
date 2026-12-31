@@ -9,7 +9,7 @@ const MODES: [AntMode, string][] = [
 ];
 const modeName = (m: AntMode) => MODES.find(([k]) => k === m)![1];
 
-export function App() {
+export function LabScreen() {
   const host = useRef<HTMLDivElement>(null);
   const lab = useRef<Lab>(null);
   const [live, setLive] = useState<Live>();

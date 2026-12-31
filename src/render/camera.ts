@@ -6,6 +6,7 @@ export class Camera {
   x: number;
   y: number;
   onTap?: (cellX: number, cellY: number) => void;
+  onChange?: () => void;
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private travel = 0;
   private multi = false;
@@ -75,6 +76,21 @@ export class Camera {
     this.y = clamp(this.y, h / 2 / this.zoom, this.worldH);
     this.world.scale.set(this.zoom);
     this.world.position.set(w / 2 - this.x * this.zoom, h / 2 - this.y * this.zoom);
+    this.onChange?.();
+  }
+  /** 화면에 보이는 범위(셀) */
+  get bounds(): { x: number; y: number; w: number; h: number } {
+    const w = this.el.clientWidth / this.zoom;
+    const h = this.el.clientHeight / this.zoom;
+    return { x: this.x - w / 2, y: this.y - h / 2, w, h };
+  }
+  zoomBy(factor: number): void {
+    this.zoomAt(this.el.clientWidth / 2, this.el.clientHeight / 2, factor);
+  }
+  centerOn(x: number, y: number): void {
+    this.x = x;
+    this.y = y;
+    this.apply();
   }
 
   private zoomAt(px: number, py: number, factor: number): void {

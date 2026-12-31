@@ -4,7 +4,7 @@ test("실험실이 오류 없이 켜지고 개미가 움직이며 굴이 파인�
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  await page.goto("/");
+  await page.goto("/lab.html");
   const canvas = page.locator("canvas");
   await expect(page.getByText("개미 100")).toBeVisible({ timeout: 20_000 });
 

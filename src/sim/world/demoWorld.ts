@@ -1,12 +1,7 @@
 import type { Rng } from "../core/rng";
 import { Grid, Terrain } from "./grid";
+import type { Rock } from "./world";
 
-export interface Rock {
-  x: number;
-  y: number;
-  r: number;
-  tilt: number;
-}
 export interface Site {
   name: string;
   kind: "queen" | "nursery" | "storage" | "dig" | "food" | "dump";

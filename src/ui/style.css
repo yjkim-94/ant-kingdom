@@ -25,3 +25,17 @@ th, td { padding: 5px 4px; border-bottom: 1px solid #7a5535; text-align: right; 
 th:nth-child(2), td:nth-child(2) { text-align: left; }
 .row { display: flex; gap: 8px; }
 textarea { width: 100%; height: 96px; margin-top: 8px; padding: 8px; border: 1px solid #21130a; border-radius: 8px; background: #2a190e; color: inherit; font: 16px/1.4 monospace; }
+
+.end { margin-left: auto; border-radius: 8px; }
+.hint.low { top: auto; bottom: 12px; }
+main:not(:has(nav)) { grid-template-rows: auto minmax(0, 1fr); }
+main:not(:has(nav)) .hint.low { grid-row: 2; }
+.minimap { position: absolute; left: 8px; top: 64px; display: flex; gap: 4px; padding: 5px; border: 2px solid #21130a; border-radius: 10px; background: #4a2f1b; }
+.minimap .map { position: relative; width: 150px; aspect-ratio: 3 / 2; overflow: hidden; border-radius: 5px; cursor: pointer; touch-action: none; }
+.minimap.large .map { width: min(390px, calc(100vw - 90px), calc((100dvh - 90px) * 1.5)); }
+.map canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; pointer-events: none; }
+.map i { position: absolute; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: #ffd23f; border: 1px solid #2a1608; pointer-events: none; }
+.map .frame { position: absolute; border: 1.5px solid #fff4dc; pointer-events: none; }
+.tools { display: flex; flex-direction: column; gap: 4px; }
+.tools button { padding: 0 4px; border-radius: 6px; font-size: 14px; }
+.minimap .tools { justify-content: space-between; }
