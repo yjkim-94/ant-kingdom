@@ -1,0 +1,27 @@
+* { box-sizing: border-box; min-width: 0; }
+html, body, #root { height: 100%; }
+body { margin: 0; overflow: hidden; background: #1c110a; color: #f4e3c6; color-scheme: dark; font: 600 15px/1.4 "Noto Sans KR", "Apple SD Gothic Neo", system-ui, sans-serif; }
+main { position: relative; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.stage { grid-row: 2; overflow: hidden; }
+.stage canvas { display: block; user-select: none; -webkit-user-select: none; }
+header, nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 6px 12px; background: linear-gradient(#5a3a22, #3f2716); }
+header { grid-row: 1; min-height: 36px; border-bottom: 2px solid #21130a; font-variant-numeric: tabular-nums; }
+nav { grid-row: 3; gap: 8px; justify-content: center; border-top: 2px solid #21130a; }
+.warn { color: #ffb37a; }
+.group { display: flex; border: 1px solid #21130a; border-radius: 8px; overflow: hidden; }
+button { min-height: 44px; min-width: 44px; padding: 0 12px; border: 0; background: #6d482b; color: inherit; font: inherit; cursor: pointer; }
+.group button + button { border-left: 1px solid #21130a; }
+button[aria-pressed="true"] { background: #e0a350; color: #2a1608; }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible { outline: 3px solid #ffe2a8; outline-offset: -3px; }
+.go, .row button { border-radius: 8px; border: 1px solid #21130a; }
+.go { background: #f0bd6b; color: #2a1608; }
+.hint { grid-row: 2; position: absolute; left: 50%; top: 8px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); margin: 0; padding: 6px 12px; border-radius: 8px; background: #2a190ee0; text-align: center; pointer-events: none; }
+.report { position: absolute; inset: 8px; margin: auto; width: min(560px, calc(100% - 16px)); height: fit-content; max-height: calc(100% - 16px); overflow: auto; padding: 14px 16px; border: 2px solid #21130a; border-radius: 12px; background: #4a2f1b; }
+.report h1 { margin: 0 0 8px; font-size: 20px; }
+.report p { margin: 8px 0; font-weight: 400; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 5px 4px; border-bottom: 1px solid #7a5535; text-align: right; }
+th:nth-child(2), td:nth-child(2) { text-align: left; }
+.row { display: flex; gap: 8px; }
+textarea { width: 100%; height: 96px; margin-top: 8px; padding: 8px; border: 1px solid #21130a; border-radius: 8px; background: #2a190e; color: inherit; font: 16px/1.4 monospace; }
