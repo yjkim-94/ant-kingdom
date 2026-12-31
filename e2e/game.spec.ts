@@ -70,8 +70,9 @@ test("한 손가락으로 옮기고, 두 손가락으로 확대하고, 미니맵
   expect((await frame(page)).width).toBeGreaterThan(jumped.width);
 });
 
-test("개미가 스스로 입구를 뚫어 땅을 밝히고, 새로고침해도 이어진다", async ({ page }) => {
+test("여왕이 일꾼을 낳고, 일꾼이 입구를 뚫어 땅을 밝히며, 새로고침해도 이어진다", async ({ page }) => {
   const before = await explored(page);
+  await page.getByRole("button", { name: "4배속" }).tap();
   await expect.poll(() => soil(page), { timeout: 70_000 }).toBeGreaterThan(0);
   await expect.poll(() => explored(page), { timeout: 40_000 }).toBeGreaterThan(before);
   await page.waitForTimeout(5500); // 다음 자동 저장까지
@@ -109,11 +110,14 @@ test("굴 파기로 칠하면 개미가 그곳을 판다", async ({ page }) => {
 });
 
 test("개미를 누르면 하는 일과 목적지가 보인다", async ({ page }) => {
+  await page.getByRole("button", { name: "4배속" }).tap();
+  await expect(page.locator("header b")).toHaveText(/개미 [3-9]\//, { timeout: 60_000 });
+  await page.getByRole("button", { name: "일시정지" }).tap();
   const home = await nest(page);
   // 시작 방 안을 훑어 누르면 쉬거나 일하는 개미가 걸린다.
-  for (let dx = -2; dx <= 2 && !(await page.locator(".panel").isVisible()); dx++) {
-    await page.touchscreen.tap(home.x + dx * CELL, home.y + CELL);
-    await page.waitForTimeout(400);
+  for (let k = 0; k < 15 && !(await page.locator(".panel").isVisible()); k++) {
+    await page.touchscreen.tap(home.x + ((k % 5) - 2) * CELL, home.y + (1 - Math.floor(k / 5) * 2) * CELL);
+    await page.waitForTimeout(350);
   }
   const panel = page.locator(".panel");
   await expect(panel).toContainText(/일꾼 \d+번/);

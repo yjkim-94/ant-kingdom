@@ -8,8 +8,10 @@ import { createDemoWorld } from "../src/sim/world/demoWorld";
 export const { width, height } = WORLD;
 
 /** 다 자란 굴에서 거의 모두가 일하는 붐비는 군체 */
-export const makeBusy = (seed: number, workers: number) =>
-  new Game(createDemoWorld(seed, 12), new Rng(seed), 0, undefined, { workers, activeShare: 1, foodCapacity: 1e9 });
+export const makeBusy = (seed: number, workers: number) => {
+  const world = createDemoWorld(seed, 12);
+  return new Game(world, new Rng(seed), 0, undefined, { workers, activeShare: 1, frozen: true, plan: world.plan });
+};
 
 export const run = (g: Game, ticks: number, each?: () => void) => {
   for (let t = 0; t < ticks; t++) {
@@ -20,13 +22,14 @@ export const run = (g: Game, ticks: number, each?: () => void) => {
 
 /** 지켜져야 할 규칙이 깨진 곳. 비어 있어야 한다. */
 export function violations(c: Colony): string[] {
-  const { ants, tasks, piles, stock, stats } = c;
+  const { ants, tasks, piles, stock, stats, brood } = c;
   const { grid } = c.world;
   const bad: string[] = [];
-  const loads = [0, 0, 0, 0];
+  const loads = [0, 0, 0, 0, 0, 0];
   const busy = new Map<number, number>();
   for (let i = 0; i < ants.count; i++) {
-    loads[ants.load[i]!]!++;
+    loads[ants.load[i]!]! += ants.amount[i]!;
+    if ((ants.load[i] === 0) !== (ants.amount[i] === 0)) bad.push("짐과 개수 불일치");
     const x0 = Math.floor(ants.prevX[i]!);
     const y0 = Math.floor(ants.prevY[i]!);
     const x1 = Math.floor(ants.x[i]!);
@@ -47,7 +50,16 @@ export function violations(c: Colony): string[] {
   if (assigned !== busy.size) bad.push("배정 수 불일치");
   const lying = (kind: number) => piles.reduce((n, p) => n + (p.kind === kind ? p.amount : 0), 0);
   if (stats.dug - stats.special !== c.soil + loads[Load.Soil]! + lying(Load.Soil)) bad.push("흙이 사라지거나 늘어남");
-  if (stats.gathered !== stock.food + loads[Load.Food]! + lying(Load.Food)) bad.push("먹이가 사라지거나 늘어남");
+  if (stats.gathered !== stats.eaten + stock.food + loads[Load.Food]! + lying(Load.Food)) bad.push("먹이가 사라지거나 늘어남");
   if (stats.special !== stock.special + loads[Load.Special]! + lying(Load.Special)) bad.push("특수 자원이 사라지거나 늘어남");
+  if (stats.died !== stock.waste + loads[Load.Waste]! + lying(Load.Waste)) bad.push("죽은 개미가 사라지거나 늘어남");
+  const held = brood.filter((b) => b.holder);
+  if (held.length !== loads[Load.Brood]) bad.push("나르는 새끼 수 불일치");
+  for (const b of held) {
+    const i = ants.indexOf(b.holder);
+    if (i < 0 || ants.load[i] !== Load.Brood || ants.from[i] !== b.id) bad.push(`주인 없는 새끼 ${b.id}`);
+  }
+  for (const b of brood) if (!grid.walkable(Math.floor(b.x), Math.floor(b.y))) bad.push(`흙 속의 새끼 ${b.id}`);
+  if (stock.food < 0) bad.push("먹이가 음수");
   return bad;
 }

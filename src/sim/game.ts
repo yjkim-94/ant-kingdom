@@ -1,4 +1,3 @@
-import { COLONY } from "../config/colony";
 import { Colony, type ColonyData, type ColonyEvent, type ColonyOptions } from "./colony";
 import { Rng } from "./core/rng";
 import { generateWorld } from "./world/generate";
@@ -30,7 +29,7 @@ export class Game {
     options?: Partial<ColonyOptions> & { workers?: number },
   ) {
     this.colony = new Colony(world, rng, colony, options);
-    if (!colony) this.colony.spawn(options?.workers ?? COLONY.startWorkers);
+    if (!colony && options?.workers) this.colony.spawn(options.workers);
   }
   static create(seed: number): Game {
     return new Game(generateWorld(seed), new Rng(seed ^ 0x5bd1e995));
@@ -41,8 +40,12 @@ export class Game {
   }
   step(): void {
     this.tick++;
-    for (const c of this.queue.splice(0)) this.mark(c);
+    this.obey();
     this.colony.step(this.tick);
+  }
+  /** 쌓인 명령을 적용한다. 일시정지 중에도 표시는 바로 보여야 하므로 따로 부를 수 있다. */
+  obey(): void {
+    for (const c of this.queue.splice(0)) this.mark(c);
   }
   /** 지난번 호출 뒤에 생긴 일. 렌더러와 UI가 읽어 간다. */
   takeEvents(): GameEvent[] {

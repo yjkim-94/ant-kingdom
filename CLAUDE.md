@@ -7,4 +7,6 @@
 - 단계와 완료 조건은 `docs/개발계획.md`를 따르고, 끝낸 항목을 갱신한다.
 - `src/sim`은 PixiJS, React, DOM을 참조하지 않는다. 난수는 `Rng`만 쓴다.
 - 밸런스 수치는 `src/config`에 두고 임시값임을 밝힌다.
+- 번식, 먹이, 작업, 굴착의 규칙이나 수치를 바꾸면 `npm run balance`로 교착과 전멸이 없는지 본다.
+- 저장 형식을 바꾸면 `SAVE_VERSION`을 올리고 변환 단계와 테스트를 추가한다.
 - 확인: `npm test`, `npm run build`, `npm run e2e`

@@ -10,7 +10,7 @@ export const FRAME = { w: 160, h: 96, cx: 80, cy: 56 };
 export const ART_LENGTH = 112;
 export const ANT_SCALE = M0.ant.lengthCells / ART_LENGTH;
 
-export type Load = "none" | "food" | "soil";
+export type Load = "none" | "food" | "soil" | "brood" | "waste";
 interface Pose {
   phase: number;
   walking: boolean;
@@ -152,10 +152,10 @@ function headPart(c: CanvasRenderingContext2D, p: Pose): void {
     c.moveTo(19, 8);
     c.lineTo(40, -21);
     c.stroke();
-  } else if (p.load === "soil") {
+  } else if (p.load !== "none") {
     c.beginPath();
-    c.ellipse(27, 8, 9, 8, 0.4, 0, 7);
-    c.fillStyle = "#8c5d38";
+    c.ellipse(27, 8, p.load === "soil" ? 9 : 13, 8, 0.4, 0, 7);
+    c.fillStyle = p.load === "soil" ? "#8c5d38" : p.load === "brood" ? "#f8f2e1" : "#3a2a20";
     c.fill();
     c.strokeStyle = "#432815";
     c.lineWidth = 1.8;
@@ -178,10 +178,35 @@ const CLIPS = {
   walk: { n: 8, walking: true, dig: false, load: "none" },
   food: { n: 8, walking: true, dig: false, load: "food" },
   soil: { n: 8, walking: true, dig: false, load: "soil" },
+  brood: { n: 8, walking: true, dig: false, load: "brood" },
+  waste: { n: 8, walking: true, dig: false, load: "waste" },
   dig: { n: 8, walking: false, dig: true, load: "none" },
   idle: { n: 8, walking: false, dig: false, load: "none" },
-  queen: { n: 8, walking: false, dig: false, load: "none", queen: true },
 } as const;
+/** 여왕은 크게 보이므로 따로 더 촘촘하게 굽는다. */
+export const QUEEN_DETAIL = 3;
+export function bakeQueen(): { idle: Texture[]; walk: Texture[] } {
+  const row = (walking: boolean) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = FRAME.w * QUEEN_DETAIL * 4;
+    canvas.height = FRAME.h * QUEEN_DETAIL * 2;
+    const c = canvas.getContext("2d")!;
+    c.scale(QUEEN_DETAIL, QUEEN_DETAIL);
+    for (let f = 0; f < 8; f++) {
+      c.save();
+      c.beginPath();
+      c.rect((f % 4) * FRAME.w, Math.floor(f / 4) * FRAME.h, FRAME.w, FRAME.h);
+      c.clip();
+      c.translate((f % 4) * FRAME.w + FRAME.cx, Math.floor(f / 4) * FRAME.h + FRAME.cy);
+      drawAnt(c, { phase: (f / 8) * TAU, walking, dig: false, load: "none", queen: true });
+      c.restore();
+    }
+    const source = mipmapped(canvas);
+    const [w, h] = [FRAME.w * QUEEN_DETAIL, FRAME.h * QUEEN_DETAIL];
+    return Array.from({ length: 8 }, (_, f) => new Texture({ source, frame: new Rectangle((f % 4) * w, Math.floor(f / 4) * h, w, h) }));
+  };
+  return { idle: row(false), walk: row(true) };
+}
 export type Clip = keyof typeof CLIPS;
 
 export function bakeSheet(): Record<Clip, Texture[]> {

@@ -1,17 +1,20 @@
 import { Container, Sprite, type Texture } from "pixi.js";
 import { type Ants, Job, Load } from "../sim/ants/ants";
-import { ANT_SCALE, bakeParts, bakeSheet, type Clip, FRAME, LEGS, type Part } from "./antArt";
+import type { Queen } from "../sim/colony";
+import { ANT_SCALE, bakeParts, bakeQueen, bakeSheet, type Clip, FRAME, LEGS, type Part, QUEEN_DETAIL } from "./antArt";
 
 export type AntMode = "sheet" | "parts";
 /** 그림에서 구분하는 동작 */
-const Act = { Walk: 0, CarryFood: 1, CarrySoil: 2, Dig: 3, Pause: 4 } as const;
+const Act = { Walk: 0, CarryFood: 1, CarrySoil: 2, CarryBrood: 3, CarryWaste: 4, Dig: 5, Pause: 6 } as const;
+const CARRY = { [Load.None]: Act.Walk, [Load.Food]: Act.CarryFood, [Load.Soil]: Act.CarrySoil, [Load.Special]: Act.CarrySoil, [Load.Brood]: Act.CarryBrood, [Load.Waste]: Act.CarryWaste };
 function actOf(a: Ants, i: number): number {
-  if (a.load[i]) return a.load[i] === Load.Food ? Act.CarryFood : Act.CarrySoil;
+  if (a.job[i] === Job.Dig && a.working[i]) return Act.Dig;
+  if (a.load[i]) return CARRY[a.load[i] as keyof typeof CARRY];
   if (!a.working[i]) return Act.Walk;
   return a.job[i] === Job.Rest ? Act.Pause : Act.Dig;
 }
-const CLIP: Clip[] = ["walk", "food", "soil", "dig", "idle"];
-const HEAD: Part[] = ["head", "headFood", "headSoil", "head", "head"];
+const CLIP: Clip[] = ["walk", "food", "soil", "brood", "waste", "dig", "idle"];
+const HEAD: Part[] = ["head", "headFood", "headSoil", "headSoil", "headSoil", "head", "head"];
 const TAU = Math.PI * 2;
 
 /** 시뮬레이션을 읽기만 하며 개미를 그린다. */
@@ -24,33 +27,48 @@ export class AntView {
   private phase = new Float32Array(0);
   private distance = new Float32Array(0);
   private mode: AntMode = "sheet";
+  private readonly royal = bakeQueen();
   private readonly queen: Sprite;
 
-  /** 여왕은 M3에서 군체에 들어온다. 그 전에는 실험 화면에서만 위치를 받아 그린다. */
-  constructor(queen?: { x: number; y: number }) {
-    this.queen = this.sprite(this.sheet.queen[0]!);
-    this.queen.visible = queen !== undefined;
-    if (queen) this.queen.position.set(queen.x, queen.y);
-    this.queen.scale.set(ANT_SCALE * 3.4);
+  constructor() {
+    this.queen = this.sprite(this.royal.idle[0]!);
+    this.queen.scale.set(QUEEN_SCALE);
     this.view.addChild(this.queen);
   }
 
-  rebuild(count: number, mode: AntMode): void {
+  /** 늘거나 준 만큼만 개미 그림을 더하고 뺀다. */
+  resize(count: number): void {
+    while (this.roots.length > count) this.roots.pop()!.destroy({ children: true });
+    if (this.flip.length < count) {
+      const size = Math.max(64, count * 2);
+      const grown = <T extends Int8Array | Float32Array>(old: T, next: T): T => {
+        next.set(old);
+        return next;
+      };
+      this.flip = grown(this.flip, new Int8Array(size).fill(1));
+      this.phase = Float32Array.from({ length: size }, (_, i) => (i * 2.399) % TAU);
+      this.distance = grown(this.distance, new Float32Array(size));
+    }
+    while (this.roots.length < count) {
+      const root = this.mode === "sheet" ? this.sprite(this.sheet.walk[0]!) : this.assemble();
+      this.roots.push(this.view.addChild(root));
+    }
+  }
+  setMode(mode: AntMode): void {
     this.mode = mode;
-    for (const r of this.roots) r.destroy({ children: true });
-    this.flip = new Int8Array(count).fill(1);
-    this.phase = Float32Array.from({ length: count }, (_, i) => (i * 2.399) % TAU);
-    this.distance = new Float32Array(count);
-    this.roots = Array.from({ length: count }, () => {
-      const root = mode === "sheet" ? this.sprite(this.sheet.walk[0]!) : this.assemble();
-      this.view.addChild(root);
-      return root;
-    });
+    this.resize(0);
   }
 
   /** alpha: 직전 틱과 현재 틱 사이의 보간 비율 */
-  draw(s: Ants, alpha: number, timeMs: number): void {
-    this.queen.texture = frame(this.sheet.queen, timeMs / 380);
+  draw(s: Ants, queen: Queen, alpha: number, timeMs: number): void {
+    this.resize(s.count);
+    const walking = Math.abs(queen.x - this.queen.x) + Math.abs(queen.y - 0.2 - this.queen.y) > 0.002;
+    this.queen.texture = walking ? frame(this.royal.walk, timeMs / 160) : frame(this.royal.idle, timeMs / 380);
+    // 여왕은 몇 틱에 한 번 움직이므로 화면에서는 부드럽게 따라간다.
+    const far = Math.hypot(queen.x - this.queen.x, queen.y - this.queen.y) > 3;
+    this.queen.x += (queen.x - this.queen.x) * (far ? 1 : 0.2);
+    this.queen.y += (queen.y - 0.2 - this.queen.y) * (far ? 1 : 0.2);
+    this.queen.scale.x = Math.cos(queen.heading) < 0 ? -QUEEN_SCALE : QUEEN_SCALE;
     for (let i = 0; i < this.roots.length; i++) {
       const root = this.roots[i]!;
       const dx = s.x[i]! - s.prevX[i]!;
@@ -63,9 +81,10 @@ export class AntView {
       if (cos > 0.25) this.flip[i] = 1;
       else if (cos < -0.25) this.flip[i] = -1;
       root.rotation = h;
-      root.scale.set(ANT_SCALE, ANT_SCALE * this.flip[i]!);
+      const size = ANT_SCALE * s.size[i]!;
+      root.scale.set(size, size * this.flip[i]!);
       const act = actOf(s, i);
-      const moving = act <= Act.CarrySoil;
+      const moving = act <= Act.CarryWaste;
       // 발걸음은 실제 이동 거리에 맞춰 미끄러짐을 줄인다.
       const phase = moving ? this.phase[i]! + this.distance[i]! + Math.hypot(dx, dy) * alpha * STRIDE : timeMs / 90 + i;
       if (this.mode === "sheet") (root as Sprite).texture = frame(this.sheet[CLIP[act]!], (phase / TAU) * 8);
@@ -86,7 +105,7 @@ export class AntView {
 
   private pose(root: Container, act: number, phase: number): void {
     const kids = root.children as Sprite[];
-    const moving = act <= Act.CarrySoil;
+    const moving = act <= Act.CarryWaste;
     for (let k = 0; k < 6; k++) {
       const leg = kids[k < 3 ? k : k + 2]!;
       const t = phase + (k % 2) * Math.PI;
@@ -121,6 +140,7 @@ export class AntView {
   }
 }
 
+const QUEEN_SCALE = (ANT_SCALE * 3) / QUEEN_DETAIL;
 /** 한 셀을 걸을 때 진행되는 걸음 위상(라디안) */
 const STRIDE = 9;
 function frame(clip: Texture[], t: number): Texture {

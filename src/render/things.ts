@@ -1,6 +1,6 @@
 import { Container, Graphics } from "pixi.js";
 import { Load } from "../sim/ants/ants";
-import type { Colony } from "../sim/colony";
+import { type Colony, Mark } from "../sim/colony";
 import { Rng } from "../sim/core/rng";
 import type { FoodSource } from "../sim/world/food";
 
@@ -26,9 +26,14 @@ export class ThingsView {
 
     this.marks.clear();
     this.colony.marks.forEach((on, i) => {
-      if (on) this.marks.roundRect((i % w) + 0.1, Math.floor(i / w) + 0.1, 0.8, 0.8, 0.2);
+      if (on === Mark.Player) this.marks.roundRect((i % w) + 0.1, Math.floor(i / w) + 0.1, 0.8, 0.8, 0.2);
     });
     this.marks.fill({ color: 0xffd27a, alpha: 0.3 }).stroke({ color: 0xffe2a8, width: 0.07, alpha: 0.5 });
+    // 군체가 스스로 파려는 곳은 은은한 점으로만 보인다.
+    this.colony.marks.forEach((on, i) => {
+      if (on === Mark.Own) this.marks.circle((i % w) + 0.5, Math.floor(i / w) + 0.5, 0.14);
+    });
+    this.marks.fill({ color: 0xffd9a0, alpha: 0.32 });
 
     this.piles.clear();
     for (const p of this.colony.piles) {
@@ -36,7 +41,7 @@ export class ThingsView {
       const x = (p.cell % w) + 0.5;
       const y = Math.floor(p.cell / w) + 0.95;
       const n = Math.min(9, p.amount * 2);
-      const color = p.kind === Load.Soil ? 0x7a4f2f : p.kind === Load.Food ? 0x7fb53d : 0xe8a33a;
+      const color = p.kind === Load.Soil ? 0x7a4f2f : p.kind === Load.Food ? 0x7fb53d : p.kind === Load.Waste ? 0x3a2a20 : 0xe8a33a;
       for (let k = 0; k < n; k++)
         this.piles
           .circle(x + rng.range(-0.55, 0.55) * (1 - k / 12), y - 0.15 - (k / n) * Math.min(0.8, p.amount * 0.12), rng.range(0.14, 0.24))

@@ -1,12 +1,15 @@
 # ANT KINGDOM
 
-지하 개미 왕국 시뮬레이션. 현재 단계는 M2(개미와 작업)이다. 일꾼들이 스스로 입구를 뚫고 먹이와 흙을 나르며, 칠한 곳을 판다. 여왕과 번식은 M3에서 들어온다.
+지하 개미 왕국 시뮬레이션. 현재 단계는 M3(자율 순환)이다. 여왕 한 마리에서 시작해 일꾼이 태어나고, 먹이를 모으고, 방을 하나씩 늘리며 스스로 자란다.
+
+![45분 자란 왕국](docs/M3-왕국-45분.jpg)
 
 ```bash
 npm install
 npm run dev          # 개발 서버
 npm test             # 시뮬레이션 테스트
 npm run e2e          # 브라우저 테스트
+npm run balance      # 화면 없이 여러 땅의 성장을 측정(--seeds, --minutes, --from)
 npm run build        # 배포용 빌드(dist)
 npm run build:single # 휴대폰 확인용 단일 HTML(dist-single: 게임, dist-single-lab: 성능 측정)
 ```

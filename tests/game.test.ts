@@ -33,36 +33,53 @@ describe("명령", () => {
 });
 
 describe("저장", () => {
-  it.each([400, 1503, 3007])("%i틱에 저장하고 이어 한 결과가 중단 없이 한 결과와 같다", (at) => {
+  it.each([400, 3003, 9007])("%i틱에 저장하고 이어 한 결과가 중단 없이 한 결과와 같다", (at) => {
     const order = (g: Game) => {
-      if (g.tick === 100) for (let k = 3; k < 12; k += 2) g.send({ type: "mark", x: g.world.start.x + 2, y: g.world.start.y + k, on: true });
+      if (g.tick === 2000) for (let k = 3; k < 12; k += 2) g.send({ type: "mark", x: g.world.start.x + 2, y: g.world.start.y + k, on: true });
     };
     const straight = Game.create(9);
-    run(straight, 5000, () => order(straight));
+    run(straight, 14000, () => order(straight));
     const first = Game.create(9);
     run(first, at, () => order(first));
     const resumed = fromSave(structuredClone(toSave(first, 0)));
-    run(resumed, 5000 - at, () => order(resumed));
+    run(resumed, 14000 - at, () => order(resumed));
     expect(toSave(resumed, 0)).toEqual(toSave(straight, 0));
-  });
+    expect(straight.colony.rooms.built).toBeGreaterThan(0);
+  }, 20_000);
 
   it("저장본은 이후의 게임 진행에 영향을 받지 않는다", () => {
     const g = Game.create(9);
-    run(g, 300);
+    run(g, 1500);
     const save = toSave(g, 0);
     const copy = structuredClone(save);
-    run(g, 300);
+    run(g, 1500);
     expect(save).toEqual(copy);
   });
 
-  it("개미가 없던 버전 1의 땅을 이어받아 군체를 시작한다", () => {
+  it("땅만 있던 버전 1을 이어받아 여왕부터 시작한다", () => {
     const { colony: _, ...land } = toSave(Game.create(3), 0);
     const g = fromSave({ ...land, version: 1 });
     expect(g.world.seed).toBe(3);
-    expect(g.colony.ants.count).toBeGreaterThan(0);
     run(g, 3000);
     expect(g.colony.opened).toBe(true);
     expect(violations(g.colony)).toEqual([]);
+  });
+
+  it("버전 2의 일꾼과 자원을 이어받는다", () => {
+    const before = Game.create(3);
+    run(before, 4000);
+    const save = toSave(before, 0);
+    const { queen, brood, nextBroodId, plan, built, ordered, ...colony } = save.colony!;
+    const { amount, age, life, hunger, size, ...ants } = colony.ants;
+    // 버전 2의 개미는 한 번에 한 칸만 날랐고 새끼를 나르지 않았다.
+    const load = ants.load.map((k) => (k === 4 || k === 5 ? 0 : k));
+    const g = fromSave(structuredClone({ ...save, version: 2, colony: { ...colony, ants: { ...ants, load }, entrance: [] } }));
+    expect(g.colony.ants.count).toBe(before.colony.ants.count);
+    expect(g.colony.stock.food).toBe(before.colony.stock.food);
+    run(g, 6000);
+    expect(g.colony.stats.starved).toBe(0);
+    expect(g.colony.rooms.plan.chambers.length).toBeGreaterThan(8);
+    expect(g.colony.ants.count).toBeGreaterThan(before.colony.ants.count - 3);
   });
 
   it("모르는 형식, 미래 버전, 손상된 파일은 거절한다", () => {

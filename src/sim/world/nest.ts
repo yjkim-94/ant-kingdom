@@ -17,11 +17,16 @@ export interface PlannedChamber {
   w: number;
   h: number;
   cells: number[];
+  /** 이 방까지 이어지는 통로 */
+  path: number[];
 }
 export interface NestPlan {
+  /** 지표에서 창설방까지의 입구 */
+  entrance: number[];
+  /** 만드는 순서대로 늘어놓은 방 */
   chambers: PlannedChamber[];
-  /** 통로를 이루는 칸. 파는 순서대로 늘어놓는다. */
-  tunnels: number[][];
+  /** 지름길. after번째 방까지 만든 뒤에 뚫는다. */
+  links: { after: number; cells: number[] }[];
 }
 
 /**
@@ -34,7 +39,8 @@ export function planNest(world: World, count: number): NestPlan {
   const deep = grid.height - 4 - S;
   const bend = valueNoise(seed ^ 0x3c6ef372);
   const rough = valueNoise(seed ^ 0x1b873593);
-  const plan: NestPlan = { chambers: [], tunnels: [] };
+  const plan: NestPlan = { entrance: [], chambers: [], links: [] };
+  let dug: number[] = [];
   const taken = new Uint8Array(grid.dug.length);
 
   const side = start.x < grid.width / 2 ? 1 : -1; // 공간이 넓은 쪽을 먼저 쓴다
@@ -43,12 +49,14 @@ export function planNest(world: World, count: number): NestPlan {
     clampX(start.x + shaft * side * NEST.shaftGap + (bend(shaft * 7 + 20, y / 9) - 0.5) * 2 * NEST.sway, 7);
   const tunnel = (from: Point, to: Point) => {
     const path = route(grid, taken, rough, from, to);
-    if (path) plan.tunnels.push(widen(grid, path, rough));
+    if (path) dug.push(...widen(grid, path, rough));
     return path !== undefined;
   };
 
   // 지표에서 창설방으로 내려오는 입구
   tunnel({ x: clampX(start.x + (bend(3, 1) - 0.5) * 12, 4), y: S }, start);
+  plan.entrance = dug;
+  dug = [];
   /** 통로마다 지금까지 내려간 끝 */
   const tips = new Map<number, Point>([[0, { x: start.x, y: start.y }]]);
 
@@ -79,7 +87,8 @@ export function planNest(world: World, count: number): NestPlan {
     else if (tunnel(tip, door)) tips.set(spec.shaft, door);
     else continue;
     for (const i of cells) taken[i] = 1;
-    plan.chambers.push({ kind: spec.kind, x: spot.x, y: spot.y, w: spot.w, h: spot.h, cells });
+    plan.chambers.push({ kind: spec.kind, x: spot.x, y: spot.y, w: spot.w, h: spot.h, cells, path: [...new Set(dug)] });
+    dug = []; // 방을 못 만든 차례의 통로는 다음 방의 통로에 이어 붙인다
   }
 
   // 편의를 위한 지름길: 실제 굴은 지표 근처까지 올라가야 옆 통로로 갈 수 있다.
@@ -90,13 +99,47 @@ export function planNest(world: World, count: number): NestPlan {
       const near = plan.chambers
         .filter((c) => c !== queen && Math.abs(c.x - x) < NEST.shaftGap * 0.6)
         .sort((a, b) => Math.abs(a.y - queen.y) - Math.abs(b.y - queen.y))[0];
-      if (near) tunnel({ x: queen.x, y: queen.y - 1 }, { x: near.x, y: near.y - 1 });
+      if (!near) continue;
+      dug = [];
+      tunnel({ x: queen.x, y: queen.y - 1 }, { x: near.x, y: near.y - 1 });
+      const after = Math.max(plan.chambers.indexOf(near), plan.chambers.indexOf(queen)) + 1;
+      plan.links.push({ after, cells: [...new Set(dug)] });
     }
+  return prune(grid, grid.index(start.x, start.y), plan);
+}
+
+/** 순서대로 팠을 때 끝내 닿을 수 없는 칸을 뺀다. 하나라도 남으면 방이 완성되지 않는다. */
+function prune(grid: Grid, home: number, plan: NestPlan): NestPlan {
+  const W = grid.width;
+  const open = new Uint8Array(grid.dug.length);
+  const flood = (from: number, allowed: (i: number) => boolean) => {
+    const stack = [from];
+    open[from] = 1;
+    while (stack.length) {
+      const i = stack.pop()!;
+      for (const j of [i + 1, i - 1, i + W, i - W])
+        if (!open[j] && allowed(j)) {
+          open[j] = 1;
+          stack.push(j);
+        }
+    }
+  };
+  flood(home, (i) => grid.dug[i] === 1);
+  const reach = (groups: number[][]) => {
+    const wanted = new Set(groups.flat());
+    const allowed = (i: number) => wanted.has(i) || grid.dug[i] === 1;
+    for (const i of wanted) if (!open[i] && [i + 1, i - 1, i + W, i - W].some((j) => open[j])) flood(i, allowed);
+    return groups.map((g) => g.filter((i) => open[i]));
+  };
+  plan.entrance = reach([plan.entrance])[0]!;
+  for (const c of plan.chambers) [c.path, c.cells] = reach([c.path, c.cells]) as [number[], number[]];
+  for (const l of plan.links) l.cells = reach([l.cells])[0]!;
+  plan.chambers = plan.chambers.filter((c) => c.cells.length > 0);
   return plan;
 }
 
 export function carvePlan(grid: Grid, plan: NestPlan): void {
-  for (const cells of [...plan.tunnels, ...plan.chambers.map((c) => c.cells)])
+  for (const cells of [plan.entrance, ...plan.chambers.flatMap((c) => [c.path, c.cells]), ...plan.links.map((l) => l.cells)])
     for (const i of cells) grid.carve(i % grid.width, Math.floor(i / grid.width));
 }
 
@@ -262,9 +305,4 @@ function widen(grid: Grid, path: Point[], rough: (x: number, y: number) => numbe
     disc(p.x, p.y, 1);
   });
   return [...cells];
-}
-
-/** 창설방에서 지표까지 뚫을 입구 */
-export function planEntrance(world: World): number[] {
-  return planNest(world, 0).tunnels[0] ?? [];
 }

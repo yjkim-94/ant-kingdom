@@ -3,6 +3,8 @@ import { Application, Container, Graphics } from "pixi.js";
 import { M0 } from "../config/m0";
 import { AntView } from "../render/ants";
 import { Camera } from "../render/camera";
+import { createGlow } from "../render/glow";
+import { ItemsView } from "../render/items";
 import { FogView } from "../render/fog";
 import { createSurface, TerrainView } from "../render/terrain";
 import { ThingsView } from "../render/things";
@@ -38,11 +40,12 @@ export class GameView {
   private readonly fog: FogView;
   private readonly ants: AntView;
   private readonly things: ThingsView;
+  private readonly items: ItemsView;
+  private readonly glow = createGlow(24);
   private readonly ring = new Graphics();
   private readonly refreshSurface: () => void;
   private tool: Tool = "look";
   private selected = 0;
-  private drawnAnts = 0;
   private last = 0;
   private reported = 0;
   private raf = 0;
@@ -58,11 +61,12 @@ export class GameView {
     this.fog = new FogView(grid);
     this.ants = new AntView();
     this.things = new ThingsView(game.colony);
+    this.items = new ItemsView(game.colony);
     const { back, front, refresh } = createSurface(grid);
     this.refreshSurface = refresh;
     this.ring.ellipse(0, 0.1, 1.15, 0.75).stroke({ color: 0xfff1c4, width: 0.12 });
     this.ring.visible = false;
-    stage.addChild(back, this.terrain.view, front, this.things.back, this.ring, this.ants.view, this.fog.view, this.things.marks);
+    stage.addChild(back, this.terrain.view, front, this.things.back, this.glow, this.items.heaps, this.ring, this.ants.view, this.items.brood, this.fog.view, this.things.marks);
     this.camera = new Camera(app.canvas, stage, grid.width, grid.height);
     this.camera.onTap = (x, y) => this.select(x, y);
     this.camera.onPaint = (x, y) => game.send({ type: "mark", x: Math.floor(x), y: Math.floor(y), on: this.tool === "dig" });
@@ -74,6 +78,9 @@ export class GameView {
   setTool(tool: Tool): void {
     this.tool = tool;
     this.camera.painting = tool !== "look";
+  }
+  setSpeed(speed: number): void {
+    this.clock.speed = speed;
   }
   deselect(): void {
     this.selected = 0;
@@ -112,6 +119,7 @@ export class GameView {
       this.game.step();
       this.ants.onTick(colony.ants);
     }
+    if (n === 0) this.game.obey();
     for (const e of this.game.takeEvents()) {
       if (e.type === "dug") {
         const r = (e.x1 - e.x0) / 2;
@@ -120,15 +128,13 @@ export class GameView {
         this.terrain.patch(x, y, x, y);
         if (y === this.game.world.grid.surfaceY) this.refreshSurface();
       }
-      if (e.type !== "refused") this.fog.update(e.x0, e.y0, e.x1, e.y1);
+      if (e.type === "dug" || e.type === "revealed") this.fog.update(e.x0, e.y0, e.x1, e.y1);
       this.onEvent?.(e);
     }
-    if (this.drawnAnts !== colony.ants.count) {
-      this.drawnAnts = colony.ants.count;
-      this.ants.rebuild(this.drawnAnts, "sheet");
-    }
     this.things.update();
-    this.ants.draw(colony.ants, this.clock.alpha, now);
+    this.items.update();
+    this.ants.draw(colony.ants, colony.queen, this.clock.alpha, now);
+    this.glow.position.set(colony.queen.x, colony.queen.y - 1.5);
     const i = this.selected ? colony.ants.indexOf(this.selected) : -1;
     this.ring.visible = i >= 0;
     if (i >= 0) this.ring.position.copyFrom(this.ants.at(i));

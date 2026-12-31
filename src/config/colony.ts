@@ -1,19 +1,18 @@
 // 임시값. 행동 규칙의 근거는 docs/개미-생태-조사.md 3장과 6.2를 본다.
 export const COLONY = {
-  /** M2 임시 일꾼 수. M3에서 여왕의 산란으로 바꾼다. */
-  startWorkers: 12,
   /** 동시에 일하는 개미의 최대 비율. 나머지는 쉬면서 빈자리를 채운다. */
   activeShare: 0.55,
   /** 작업을 다시 배정하는 간격(틱) */
   planEvery: 5,
   /** 실패한 작업을 다시 시도하기까지(틱) */
   retryAfter: 100,
-  foodCapacity: 120,
   /** 쉬는 곳의 수. 늘리면 더 흩어지지만 길 계산이 늘어난다. */
   restHubs: 40,
   dig: {
     /** 보통 흙 한 칸에 걸리는 시간(틱) */
-    ticks: 44,
+    ticks: 34,
+    /** 한 번에 물고 나르는 흙의 칸 수 */
+    carry: 3,
     /** 가까이 모여 함께 팔 수 있는 수 */
     crew: 3,
     crewRadius: 3,
@@ -23,11 +22,11 @@ export const COLONY = {
   },
   forage: { ticks: 30, perSource: 8 },
   haul: { ticks: 10 },
-  priority: { entrance: 5, forageLow: 4, forage: 2.5, dig: 3, haul: 3.2, explore: 1.5 },
+  priority: { entrance: 5, feed: 4.6, move: 3.4, forageLow: 4, forage: 2.5, dig: 3.2, grow: 2.9, haul: 3.2, explore: 1.5 },
   /** 식량이 이 비율보다 적으면 채집을 우선한다. */
   lowFood: 0.3,
   trail: { deposit: 1, halfLifeTicks: 1200, max: 20 },
-  food: { sources: 7, min: 30, max: 90, regrowTicks: 240, spacing: 9 },
+  food: { sources: 7, min: 30, max: 90, regrowTicks: 50, spacing: 9 },
   sight: 6,
 } as const;
 

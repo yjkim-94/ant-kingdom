@@ -25,6 +25,31 @@ describe("굴 설계", () => {
     expect(missing / (SEEDS.length * GROWTH.length)).toBeLessThan(0.05);
   }, 30_000);
 
+  it("150개 땅에서 순서대로 파면 모든 방이 끝까지 완성된다", () => {
+    const stuck: string[] = [];
+    for (let seed = 1; seed <= 150; seed++) {
+      const { grid, start, ...w } = generateWorld(seed);
+      const plan = planNest({ grid, start, ...w }, GROWTH.length);
+      const W = grid.width;
+      const f = new DistanceField(grid, start.x, start.y);
+      for (const [k, cells] of [plan.entrance, ...plan.chambers.map((c) => [...c.path, ...c.cells]), ...plan.links.map((l) => l.cells)].entries()) {
+        let left = [...new Set(cells)].filter((i) => grid.canCarve(i % W, Math.floor(i / W)));
+        for (let before = -1; left.length && left.length !== before; ) {
+          before = left.length;
+          f.refresh();
+          left = left.filter((i) => {
+            const x = i % W;
+            const y = Math.floor(i / W);
+            const near = [f.at(x, y - 1), f.at(x - 1, y), f.at(x + 1, y), f.at(x, y + 1)];
+            return near.every((d) => d === UNREACHABLE) || !grid.carve(x, y);
+          });
+        }
+        if (left.length) stuck.push(`${seed}:${k}`);
+      }
+    }
+    expect(stuck).toEqual([]);
+  }, 60_000);
+
   it("군체가 커져도 먼저 만든 방은 그대로 남는다", () => {
     const w = generateWorld(7);
     const big = planNest(w, 10).chambers;

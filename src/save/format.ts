@@ -1,10 +1,12 @@
 import { Rng } from "../sim/core/rng";
+import { LIFE } from "../config/life";
+import { Job } from "../sim/ants/ants";
 import type { ColonyData } from "../sim/colony";
 import { Game } from "../sim/game";
 import { Grid } from "../sim/world/grid";
 import type { Features } from "../sim/world/world";
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 const LAYERS = ["terrain", "dug", "explored", "hardness", "moisture", "resource"] as const;
 type Layer = (typeof LAYERS)[number];
 
@@ -12,8 +14,8 @@ type Layer = (typeof LAYERS)[number];
  * 시드만이 아니라 생성된 지형 전체를 담는다.
  * 나중에 생성 규칙이 바뀌어도 기존 왕국의 땅이 달라지지 않는다.
  */
-export interface SaveV2 {
-  version: 2;
+export interface SaveV3 {
+  version: 3;
   savedAt: number;
   tick: number;
   rng: number;
@@ -25,7 +27,7 @@ export interface SaveV2 {
     start: { x: number; y: number };
     layers: Record<Layer, Uint8Array | Uint16Array>;
   };
-  /** null이면 불러올 때 새 군체를 만든다(개미가 없던 버전 1에서 온 경우). */
+  /** null이면 불러올 때 새 군체를 만든다(땅만 있던 버전 1에서 온 경우). */
   colony: ColonyData | null;
 }
 
@@ -33,11 +35,49 @@ export interface SaveV2 {
 const MIGRATIONS: Record<number, (old: unknown) => unknown> = {
   // 버전 1에는 땅만 있었다.
   1: (old) => ({ ...(old as object), version: 2, colony: null }),
+  // 버전 2의 일꾼은 먹지도 늙지도 않았고, 여왕과 새끼가 없었다.
+  2: (old) => {
+    const save = old as { colony: OldColony | null; world: SaveV3["world"] };
+    if (!save.colony) return { ...save, version: 3 };
+    const { entrance: _, ...c } = save.colony;
+    const n = c.ants.count;
+    const { start } = save.world;
+    const colony: ColonyData = {
+      ...c,
+      ants: {
+        ...c.ants,
+        amount: Uint8Array.from(c.ants.load, (kind) => (kind ? 1 : 0)),
+        age: new Uint32Array(n),
+        life: Uint32Array.from({ length: n }, (_, i) => LIFE.lifespan.min + ((i * 977) % (LIFE.lifespan.max - LIFE.lifespan.min))),
+        hunger: new Float32Array(n),
+        size: new Float32Array(n).fill(1),
+      },
+      // 짐 작업을 가리키는 번호가 바뀌었으므로 작업은 새로 만든다.
+      tasks: [],
+      queen: { x: start.x + 0.5, y: start.y + 0.5, heading: 0, health: 1, hunger: 0, reserve: LIFE.queen.reserve, nextEgg: 20, laid: LIFE.first.count },
+      brood: [],
+      nextBroodId: 1,
+      plan: null,
+      built: 0,
+      ordered: 0,
+      stock: { ...c.stock, waste: 0 },
+      stats: { ...c.stats, eaten: 0, hatched: n, died: 0, starved: 0 },
+    };
+    for (let i = 0; i < n; i++)
+      if (colony.ants.task[i]) {
+        colony.ants.task[i] = 0;
+        colony.ants.job[i] = Job.Rest;
+        colony.ants.goal[i] = -1;
+        colony.ants.working[i] = 0;
+      }
+    return { ...save, version: 3, colony };
+  },
 };
+type OldColony = Omit<ColonyData, "queen" | "brood" | "nextBroodId" | "plan" | "built" | "ordered"> & { entrance: number[] };
 
-export function toSave(game: Game, savedAt: number): SaveV2 {
+export function toSave(game: Game, savedAt: number): SaveV3 {
   const { grid, seed, start, rocks, waters, roots, deposits } = game.world;
-  const layers = Object.fromEntries(LAYERS.map((k) => [k, grid[k]])) as SaveV2["world"]["layers"];
+  const layers = Object.fromEntries(LAYERS.map((k) => [k, grid[k]])) as SaveV3["world"]["layers"];
   const { width, height, surfaceY } = grid;
   return structuredClone({
     version: SAVE_VERSION,
@@ -58,7 +98,7 @@ export function fromSave(raw: unknown, migrations = MIGRATIONS): Game {
     if (!up) throw new Error(`버전 ${data.version} 저장 파일은 불러올 수 없습니다.`);
     data = up(data) as { version: number };
   }
-  const { world: w, rng, tick, colony } = data as SaveV2;
+  const { world: w, rng, tick, colony } = data as SaveV3;
   if (!w?.layers || !w.start) throw new Error("저장 파일이 손상되었습니다.");
   const grid = new Grid(w.width, w.height, w.surfaceY);
   for (const k of LAYERS) {

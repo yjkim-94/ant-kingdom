@@ -1,9 +1,9 @@
 import "pixi.js/unsafe-eval";
-import { Application, Container, Sprite, Texture } from "pixi.js";
+import { Application, Container } from "pixi.js";
 import { M0 } from "../config/m0";
 import { type AntMode, AntView } from "../render/ants";
 import { Camera } from "../render/camera";
-import { PropsView } from "../render/props";
+import { createGlow } from "../render/glow";
 import { createSurface, TerrainView } from "../render/terrain";
 import { Game } from "../sim/game";
 import { FixedClock } from "../sim/core/clock";
@@ -53,6 +53,7 @@ export class Lab {
   private readonly terrain: TerrainView;
   private readonly ants: AntView;
   private readonly camera: Camera;
+  private readonly room: { x: number; y: number };
   private game!: Game;
   private count = 0;
   private mode: AntMode = "sheet";
@@ -74,10 +75,12 @@ export class Lab {
     app.stage.addChild(stage);
     this.terrain = new TerrainView(this.world);
     this.buildMs = this.terrain.buildMs;
-    const queen = this.world.chambers.find((c) => c.kind === "queen") ?? this.world.start;
-    this.ants = new AntView({ x: queen.x, y: queen.y - 0.2 });
+    this.room = this.world.plan.chambers.find((c) => c.kind === "queen") ?? this.world.start;
+    this.ants = new AntView();
+    const glow = createGlow(26);
+    glow.position.set(this.room.x, this.room.y - 2);
     const { back, front } = createSurface(grid);
-    stage.addChild(back, this.terrain.view, front, this.glow(queen.x, queen.y - 2, 26), new PropsView(this.world.chambers).view, this.ants.view);
+    stage.addChild(back, this.terrain.view, front, glow, this.ants.view);
     this.camera = new Camera(app.canvas, stage, grid.width, grid.height);
     this.camera.onTap = (x, y) => this.digAt(Math.floor(x), Math.floor(y));
     app.renderer.on("resize", () => this.camera.apply());
@@ -101,11 +104,14 @@ export class Lab {
 
   setAnts(count: number, mode: AntMode): void {
     // 측정에서는 모두가 일하게 해 가장 바쁜 상태를 만든다.
-    if (count !== this.count)
-      this.game = new Game(this.world, new Rng(SEED + count), 0, undefined, { workers: count, activeShare: 1, foodCapacity: 1e9 });
+    if (count !== this.count) {
+      const { plan } = this.world;
+      this.game = new Game(this.world, new Rng(SEED + count), 0, undefined, { workers: count, activeShare: 1, frozen: true, plan });
+      Object.assign(this.game.colony.queen, { x: this.room.x, y: this.room.y });
+    }
     this.count = count;
     this.mode = mode;
-    this.ants.rebuild(count, mode);
+    this.ants.setMode(mode);
     this.reset();
   }
   setSpeed(speed: number): void {
@@ -166,7 +172,7 @@ export class Lab {
     }
     const t = performance.now();
     this.game.takeEvents();
-    this.ants.draw(this.game.colony.ants, this.clock.alpha, now);
+    this.ants.draw(this.game.colony.ants, this.game.colony.queen, this.clock.alpha, now);
     this.app.render();
     this.draws.push(performance.now() - t);
 
@@ -203,21 +209,6 @@ export class Lab {
       for (let dy = -1; dy <= 1; dy++)
         for (let dx = -1; dx <= 1; dx++) if (this.world.grid.dig(x + dx, y + dy)) dug = true;
     if (dug) this.terrain.patch(x - 1, y - 1, x + 1, y + 1);
-  }
-
-  private glow(x: number, y: number, size: number): Sprite {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 128;
-    const c = canvas.getContext("2d")!;
-    const g = c.createRadialGradient(64, 64, 0, 64, 64, 64);
-    g.addColorStop(0, "rgba(255,190,90,.42)");
-    g.addColorStop(1, "rgba(255,170,70,0)");
-    c.fillStyle = g;
-    c.fillRect(0, 0, 128, 128);
-    const s = new Sprite({ texture: Texture.from(canvas), anchor: 0.5, blendMode: "add" });
-    s.position.set(x, y);
-    s.setSize(size, size * 0.7);
-    return s;
   }
 }
 

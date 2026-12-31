@@ -1,9 +1,9 @@
-export type TaskType = "dig" | "forage" | "haul" | "explore";
+export type TaskType = "dig" | "forage" | "haul" | "explore" | "feed" | "move";
 
 export interface Task {
   id: number;
   type: TaskType;
-  /** dig·explore는 칸 번호, forage는 먹이 번호, haul은 바닥에 놓인 칸 번호 */
+  /** dig·explore는 칸 번호, forage는 먹이 번호, haul은 짐 번호, feed·move는 새끼 번호 */
   target: number;
   /** 작업하는 개미가 서는 칸 */
   stand: number;

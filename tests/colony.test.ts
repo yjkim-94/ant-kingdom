@@ -1,54 +1,118 @@
 import { describe, expect, it } from "vitest";
 import { COLONY } from "../src/config/colony";
+import { LIFE } from "../src/config/life";
 import { Job, Load } from "../src/sim/ants/ants";
+import type { Colony } from "../src/sim/colony";
+import { Mark } from "../src/sim/colony";
 import { Game } from "../src/sim/game";
 import { makeBusy, run, violations } from "./helpers";
 
-describe("새 군체", () => {
-  it.each([1, 2, 3, 4, 5, 6])("시드 %i: 조작 없이 입구를 뚫고 먹이를 모은다", (seed) => {
+const MIN = 20 * 60;
+const jobs = (c: Colony) => Array.from(c.ants.job.subarray(0, c.ants.count));
+
+describe("자율 순환", () => {
+  it.each([1, 2, 3])("시드 %i: 여왕 혼자 시작해 조작 없이 방을 짓고 100마리 가까이 자란다", (seed) => {
     const g = Game.create(seed);
+    const c = g.colony;
     const bad = new Set<string>();
-    let openedAt = 0;
-    run(g, 20 * 300, () => {
-      if (!openedAt && g.colony.opened) openedAt = g.tick;
-      for (const b of violations(g.colony)) bad.add(b);
+    expect(c.ants.count).toBe(0);
+    run(g, 17 * MIN, () => {
+      if (g.tick % 3 === 0) for (const b of violations(c)) bad.add(b);
     });
     expect([...bad]).toEqual([]);
-    expect(openedAt).toBeGreaterThan(0);
-    expect(g.colony.stock.food).toBeGreaterThan(20);
-    // 입구를 뚫기 전에 굴 안에 쌓인 흙도 결국 밖으로 나간다.
-    expect(g.colony.piles.filter((p) => p.kind === Load.Soil)).toEqual([]);
+    expect(c.opened).toBe(true);
+    expect(c.rooms.has("storage") && c.rooms.has("nursery") && c.rooms.has("queen")).toBe(true);
+    expect(c.ants.count).toBeGreaterThan(60);
+    expect(c.stats.starved).toBe(0);
+    // 여왕은 새 방으로, 새끼는 육아실로 옮겨 간다.
+    const room = c.rooms.chambers.find((r) => r.kind === "queen")!;
+    expect(Math.hypot(c.queen.x - room.x, c.queen.y - room.y)).toBeLessThan(room.w);
+  }, 60_000);
+
+  it("첫 일꾼은 여왕의 비축 양분만으로, 작게 태어난다", () => {
+    const g = Game.create(4);
+    const c = g.colony;
+    while (c.ants.count < LIFE.first.count && g.tick < 3 * MIN) g.step();
+    expect(c.ants.count).toBeGreaterThanOrEqual(LIFE.first.count);
+    expect(c.ants.size[0]).toBeCloseTo(LIFE.first.size);
+    expect(c.queen.reserve).toBeLessThan(LIFE.queen.reserve);
   });
 
-  it("지정한 곳까지 이어 파고, 지우면 파지 않는다", () => {
+  it("일꾼이 모두 사라져도 여왕이 다시 시작한다", () => {
+    const g = Game.create(4);
+    const { ants, brood, queen } = g.colony;
+    run(g, 2 * MIN);
+    ants.life.fill(1);
+    brood.length = 0;
+    g.step();
+    expect(ants.count).toBe(0);
+    queen.reserve = 0;
+    g.colony.stock.food = 0;
+    ants.life.fill(0);
+    let back = 0;
+    run(g, 8 * MIN, () => {
+      back = Math.max(back, ants.count);
+    });
+    expect(back).toBeGreaterThan(0);
+  });
+
+  it("젊은 개미는 육아를, 늙은 개미는 채집을 더 맡는다", () => {
+    const g = Game.create(2);
+    const c = g.colony;
+    const ages: Record<number, number[]> = { [Job.Feed]: [], [Job.Forage]: [] };
+    run(g, 26 * MIN, () => {
+      if (g.tick < 14 * MIN || g.tick % 20) return;
+      for (let i = 0; i < c.ants.count; i++) ages[c.ants.job[i]!]?.push(c.ants.age[i]! / c.ants.life[i]!);
+    });
+    const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+    expect(mean(ages[Job.Feed]!)).toBeLessThan(mean(ages[Job.Forage]!) - 0.1);
+  }, 60_000);
+});
+
+describe("허기", () => {
+  it("먹이가 없으면 굶어 죽고 산란을 멈추며, 유충은 자라지 못한다", () => {
+    const g = Game.create(2);
+    const c = g.colony;
+    run(g, 6 * MIN);
+    const before = c.queen.laid;
+    const alive = c.ants.count;
+    for (const f of c.foods) f.amount = f.max = 0;
+    c.stats.eaten += c.stock.food;
+    c.stock.food = 0;
+    run(g, 6 * MIN);
+    expect(c.stats.starved).toBeGreaterThan(0);
+    expect(c.ants.count).toBeLessThan(alive);
+    expect(c.queen.laid - before).toBeLessThan(12);
+    expect(c.queen.health).toBeLessThan(1);
+    expect(violations(c)).toEqual([]);
+  });
+});
+
+describe("굴착 지정", () => {
+  it("지정한 곳까지 이어 파고, 지우면 파지 않는다. 군체가 정한 곳은 지울 수 없다", () => {
     const g = Game.create(2);
     const { grid, start } = g.world;
-    for (let k = 3; k < 10; k += 2) g.send({ type: "mark", x: start.x, y: start.y + k, on: true });
-    for (let k = 3; k < 10; k += 2) g.send({ type: "mark", x: start.x + k + 3, y: start.y, on: true });
-    for (let k = 3; k < 10; k += 2) g.send({ type: "mark", x: start.x + k + 3, y: start.y, on: false });
-    run(g, 20 * 180);
-    expect(grid.cell(start.x, start.y + 8)!.isDug).toBe(true);
-    expect(grid.cell(start.x + 11, start.y)!.isDug).toBe(false);
-    expect(violations(g.colony)).toEqual([]);
+    const c = g.colony;
+    const own = c.rooms.plan.entrance[0]!;
+    run(g, 5);
+    expect(c.marks[own]).toBe(Mark.Own);
+    expect(c.mark(own % grid.width, Math.floor(own / grid.width), false)).toBe(0);
+    const row = start.y;
+    for (let k = 4; k < 9; k += 2) g.send({ type: "mark", x: start.x - k, y: row, on: true });
+    for (let k = 4; k < 9; k += 2) g.send({ type: "mark", x: start.x + k + 2, y: row, on: true });
+    for (let k = 4; k < 9; k += 2) g.send({ type: "mark", x: start.x + k + 2, y: row, on: false });
+    run(g, 4 * MIN);
+    expect(grid.cell(start.x - 8, row)!.isDug).toBe(true);
+    expect(grid.cell(start.x + 10, row)!.isDug).toBe(false);
+    expect(violations(c)).toEqual([]);
   });
-
-  it("저장실이 차면 채집을 멈춘다", () => {
-    const g = Game.create(4);
-    run(g, 20 * 60 * 12);
-    expect(g.colony.stock.food).toBe(COLONY.foodCapacity);
-    let foraging = 0;
-    run(g, 200, () => {
-      for (let i = 0; i < g.colony.ants.count; i++) if (g.colony.ants.job[i] === Job.Forage) foraging++;
-    });
-    expect(foraging).toBe(0);
-  }, 30_000);
 });
 
 describe("작업의 복구와 교대", () => {
   it("이동 중 목표가 사라지면 다른 일로 돌아간다", () => {
     const g = makeBusy(7, 40);
     const { ants, foods } = g.colony;
-    const going = () => Array.from(ants.job.subarray(0, ants.count)).flatMap((j, i) => (j === Job.Forage && !ants.working[i] ? [i] : []));
+    const going = () => jobs(g.colony).flatMap((j, i) => (j === Job.Forage && !ants.working[i] ? [i] : []));
     run(g, 200);
     const lost = going();
     expect(lost.length).toBeGreaterThan(0);
@@ -67,25 +131,40 @@ describe("작업의 복구와 교대", () => {
   it("절반쯤은 쉬고, 일하던 개미가 빠지면 쉬던 개미가 대신한다", () => {
     const g = Game.create(2);
     const { ants } = g.colony;
-    const busy = () => Array.from(ants.job.subarray(0, ants.count)).filter((j) => j !== Job.Rest).length;
+    run(g, 9 * MIN);
     let most = 0;
-    run(g, 1200, () => {
-      most = Math.max(most, busy());
+    run(g, 400, () => {
+      most = Math.max(most, jobs(g.colony).filter((j) => j !== Job.Rest).length / ants.count);
     });
-    expect(most).toBe(Math.ceil(COLONY.startWorkers * COLONY.activeShare));
-    const before = ants.trips.slice(0, ants.count);
-    // 가장 부지런한 개미들을 게으르게 만들면 다른 개미가 나선다.
-    const keen = [...ants.threshold.subarray(0, ants.count).keys()].sort((a, b) => ants.threshold[a]! - ants.threshold[b]!).slice(0, 5);
+    expect(most).toBeLessThan(COLONY.activeShare + 0.06);
+    const n = ants.count;
+    const ids = ants.id.slice(0, n);
+    const before = ants.trips.slice(0, n);
+    const keen = [...ids.keys()].sort((a, b) => ants.threshold[a]! - ants.threshold[b]!).slice(0, n / 2);
     for (const i of keen) ants.threshold[i] = 50;
-    run(g, 2400);
-    const others = [...before.keys()].filter((i) => !keen.includes(i) && ants.trips[i]! > before[i]!);
-    expect(others.length).toBeGreaterThan(3);
+    run(g, 2 * MIN);
+    const others = [...ids.keys()].filter((k) => {
+      const i = ants.indexOf(ids[k]!);
+      return !keen.includes(k) && i >= 0 && ants.trips[i]! > before[k]!;
+    });
+    expect(others.length).toBeGreaterThan(5);
+  });
+
+  it("죽은 개미는 치워진다", () => {
+    const g = Game.create(2);
+    const c = g.colony;
+    run(g, 6 * MIN);
+    for (let i = 0; i < 5; i++) c.ants.life[i] = c.ants.age[i]! + 1;
+    run(g, 2 * MIN);
+    expect(c.stats.died).toBeGreaterThanOrEqual(5);
+    expect(c.stock.waste).toBeGreaterThanOrEqual(4);
+    expect(c.piles.filter((p) => p.kind === Load.Waste).length).toBeLessThan(2);
   });
 
   it("같은 시드는 같은 결과를, 다른 시드는 다른 결과를 낸다", () => {
     const result = (seed: number) => {
       const g = Game.create(seed);
-      run(g, 1500);
+      run(g, 4 * MIN);
       return g.colony.save();
     };
     expect(result(42)).toEqual(result(42));
