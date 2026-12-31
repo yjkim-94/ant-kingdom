@@ -5,7 +5,7 @@ import { type AntMode, AntView } from "../render/ants";
 import { Camera } from "../render/camera";
 import { PropsView } from "../render/props";
 import { createSurface, TerrainView } from "../render/terrain";
-import { Swarm } from "../sim/ants/swarm";
+import { Game } from "../sim/game";
 import { FixedClock } from "../sim/core/clock";
 import { Rng } from "../sim/core/rng";
 import { createDemoWorld, type DemoWorld } from "../sim/world/demoWorld";
@@ -53,7 +53,7 @@ export class Lab {
   private readonly terrain: TerrainView;
   private readonly ants: AntView;
   private readonly camera: Camera;
-  private swarm!: Swarm;
+  private game!: Game;
   private count = 0;
   private mode: AntMode = "sheet";
   private last = 0;
@@ -74,8 +74,8 @@ export class Lab {
     app.stage.addChild(stage);
     this.terrain = new TerrainView(this.world);
     this.buildMs = this.terrain.buildMs;
-    const queen = this.world.sites.find((s) => s.kind === "queen")!;
-    this.ants = new AntView(queen.x, queen.y - 0.2);
+    const queen = this.world.chambers.find((c) => c.kind === "queen") ?? this.world.start;
+    this.ants = new AntView({ x: queen.x, y: queen.y - 0.2 });
     const { back, front } = createSurface(grid);
     stage.addChild(back, this.terrain.view, front, this.glow(queen.x, queen.y - 2, 26), new PropsView(this.world.chambers).view, this.ants.view);
     this.camera = new Camera(app.canvas, stage, grid.width, grid.height);
@@ -100,7 +100,9 @@ export class Lab {
   }
 
   setAnts(count: number, mode: AntMode): void {
-    if (count !== this.count) this.swarm = new Swarm(this.world, count, new Rng(SEED + count));
+    // 측정에서는 모두가 일하게 해 가장 바쁜 상태를 만든다.
+    if (count !== this.count)
+      this.game = new Game(this.world, new Rng(SEED + count), 0, undefined, { workers: count, activeShare: 1, foodCapacity: 1e9 });
     this.count = count;
     this.mode = mode;
     this.ants.rebuild(count, mode);
@@ -158,12 +160,13 @@ export class Lab {
     const n = this.clock.advance(elapsed);
     for (let k = 0; k < n; k++) {
       const t = performance.now();
-      this.swarm.step();
+      this.game.step();
       this.ticks.push(performance.now() - t);
-      this.ants.onTick(this.swarm);
+      this.ants.onTick(this.game.colony.ants);
     }
     const t = performance.now();
-    this.ants.draw(this.swarm, this.clock.alpha, now);
+    this.game.takeEvents();
+    this.ants.draw(this.game.colony.ants, this.clock.alpha, now);
     this.app.render();
     this.draws.push(performance.now() - t);
 

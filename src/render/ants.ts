@@ -1,8 +1,15 @@
 import { Container, Sprite, type Texture } from "pixi.js";
-import { Act, type Swarm } from "../sim/ants/swarm";
+import { type Ants, Job, Load } from "../sim/ants/ants";
 import { ANT_SCALE, bakeParts, bakeSheet, type Clip, FRAME, LEGS, type Part } from "./antArt";
 
 export type AntMode = "sheet" | "parts";
+/** 그림에서 구분하는 동작 */
+const Act = { Walk: 0, CarryFood: 1, CarrySoil: 2, Dig: 3, Pause: 4 } as const;
+function actOf(a: Ants, i: number): number {
+  if (a.load[i]) return a.load[i] === Load.Food ? Act.CarryFood : Act.CarrySoil;
+  if (!a.working[i]) return Act.Walk;
+  return a.job[i] === Job.Rest ? Act.Pause : Act.Dig;
+}
 const CLIP: Clip[] = ["walk", "food", "soil", "dig", "idle"];
 const HEAD: Part[] = ["head", "headFood", "headSoil", "head", "head"];
 const TAU = Math.PI * 2;
@@ -19,9 +26,11 @@ export class AntView {
   private mode: AntMode = "sheet";
   private readonly queen: Sprite;
 
-  constructor(queenX: number, queenY: number) {
+  /** 여왕은 M3에서 군체에 들어온다. 그 전에는 실험 화면에서만 위치를 받아 그린다. */
+  constructor(queen?: { x: number; y: number }) {
     this.queen = this.sprite(this.sheet.queen[0]!);
-    this.queen.position.set(queenX, queenY);
+    this.queen.visible = queen !== undefined;
+    if (queen) this.queen.position.set(queen.x, queen.y);
     this.queen.scale.set(ANT_SCALE * 3.4);
     this.view.addChild(this.queen);
   }
@@ -40,7 +49,7 @@ export class AntView {
   }
 
   /** alpha: 직전 틱과 현재 틱 사이의 보간 비율 */
-  draw(s: Swarm, alpha: number, timeMs: number): void {
+  draw(s: Ants, alpha: number, timeMs: number): void {
     this.queen.texture = frame(this.sheet.queen, timeMs / 380);
     for (let i = 0; i < this.roots.length; i++) {
       const root = this.roots[i]!;
@@ -55,7 +64,7 @@ export class AntView {
       else if (cos < -0.25) this.flip[i] = -1;
       root.rotation = h;
       root.scale.set(ANT_SCALE, ANT_SCALE * this.flip[i]!);
-      const act = s.act[i]!;
+      const act = actOf(s, i);
       const moving = act <= Act.CarrySoil;
       // 발걸음은 실제 이동 거리에 맞춰 미끄러짐을 줄인다.
       const phase = moving ? this.phase[i]! + this.distance[i]! + Math.hypot(dx, dy) * alpha * STRIDE : timeMs / 90 + i;
@@ -64,8 +73,13 @@ export class AntView {
     }
   }
 
+  /** 화면에 그린 위치 */
+  at(i: number): { x: number; y: number } {
+    return this.roots[i]!.position;
+  }
+
   /** 틱이 끝날 때마다 걸은 거리를 누적한다. */
-  onTick(s: Swarm): void {
+  onTick(s: Ants): void {
     for (let i = 0; i < s.count; i++)
       this.distance[i] = (this.distance[i]! + Math.hypot(s.x[i]! - s.prevX[i]!, s.y[i]! - s.prevY[i]!) * STRIDE) % TAU;
   }

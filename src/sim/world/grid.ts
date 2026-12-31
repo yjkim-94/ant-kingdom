@@ -37,8 +37,8 @@ export class Grid {
   readonly moisture: Uint8Array;
   /** 매장 자원 번호. 0은 없음 */
   readonly resource: Uint16Array;
-  /** 지형이 바뀔 때마다 증가. 길찾기 캐시 무효화에 쓴다. */
-  version = 0;
+  /** 판 칸을 순서대로 적은 기록. 길찾기가 바뀐 곳만 고치는 데 쓴다. */
+  readonly opened: number[] = [];
 
   constructor(
     readonly width: number,
@@ -75,7 +75,7 @@ export class Grid {
     if (!this.canCarve(x, y)) return false;
     const i = this.index(x, y);
     this.dug[i] = 1;
-    this.version++;
+    this.opened.push(i);
     return true;
   }
   /** 기존 통로와 맞닿은 흙만 판다. 도달할 수 없는 굴이 생기지 않는다. */

@@ -27,9 +27,15 @@ th:nth-child(2), td:nth-child(2) { text-align: left; }
 textarea { width: 100%; height: 96px; margin-top: 8px; padding: 8px; border: 1px solid #21130a; border-radius: 8px; background: #2a190e; color: inherit; font: 16px/1.4 monospace; }
 
 .end { margin-left: auto; border-radius: 8px; }
-.hint.low { top: auto; bottom: 12px; }
-main:not(:has(nav)) { grid-template-rows: auto minmax(0, 1fr); }
-main:not(:has(nav)) .hint.low { grid-row: 2; }
+.hint.low { top: auto; bottom: 66px; }
+.panel { position: absolute; right: 8px; top: 64px; width: 210px; padding: 10px 12px; border: 2px solid #21130a; border-radius: 10px; background: #4a2f1bf2; }
+.panel h2 { margin: 0 44px 6px 0; font-size: 17px; line-height: 32px; }
+.panel .close { position: absolute; right: 2px; top: 2px; background: none; font-size: 22px; }
+.panel dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.panel dt { color: #d9b98c; font-weight: 400; }
+.panel dd { margin: 0; }
+header { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+@media (max-width: 600px) { header { gap: 6px 10px; font-size: 14px; } .explored { display: none; } .panel { top: auto; bottom: 110px; } }
 .minimap { position: absolute; left: 8px; top: 64px; display: flex; gap: 4px; padding: 5px; border: 2px solid #21130a; border-radius: 10px; background: #4a2f1b; }
 .minimap .map { position: relative; width: 150px; aspect-ratio: 3 / 2; overflow: hidden; border-radius: 5px; cursor: pointer; touch-action: none; }
 .minimap.large .map { width: min(390px, calc(100vw - 90px), calc((100dvh - 90px) * 1.5)); }

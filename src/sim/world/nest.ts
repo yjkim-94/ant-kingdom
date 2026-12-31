@@ -1,5 +1,6 @@
 import { type ChamberKind, GROWTH, NEST } from "../../config/nest";
 import { valueNoise } from "../core/noise";
+import { MinHeap } from "../core/heap";
 import { Rng } from "../core/rng";
 import { type Grid, isDiggable, Terrain } from "./grid";
 import type { World } from "./world";
@@ -209,9 +210,11 @@ function route(
   const start = grid.index(Math.round(from.x), Math.round(from.y));
   const goal = grid.index(Math.round(to.x), Math.round(to.y));
   best[start] = 0;
-  const heap: [number, number][] = [[0, start]];
-  while (heap.length) {
-    const [d, i] = pop(heap);
+  const heap = new MinHeap();
+  heap.push(0, start);
+  while (heap.size) {
+    const i = heap.pop();
+    const d = heap.key;
     if (i === goal) break;
     if (d > best[i]!) continue;
     const x = i % W;
@@ -228,7 +231,7 @@ function route(
         if (nd < best[j]!) {
           best[j] = nd;
           prev[j] = i;
-          push(heap, [nd, j]);
+          heap.push(nd, j);
         }
       }
   }
@@ -261,30 +264,7 @@ function widen(grid: Grid, path: Point[], rough: (x: number, y: number) => numbe
   return [...cells];
 }
 
-function push(heap: [number, number][], item: [number, number]): void {
-  let i = heap.push(item) - 1;
-  while (i > 0) {
-    const p = (i - 1) >> 1;
-    if (heap[p]![0] <= item[0]) break;
-    heap[i] = heap[p]!;
-    i = p;
-  }
-  heap[i] = item;
-}
-function pop(heap: [number, number][]): [number, number] {
-  const top = heap[0]!;
-  const item = heap.pop()!;
-  if (heap.length) {
-    let i = 0;
-    for (;;) {
-      let c = i * 2 + 1;
-      if (c >= heap.length) break;
-      if (c + 1 < heap.length && heap[c + 1]![0] < heap[c]![0]) c++;
-      if (heap[c]![0] >= item[0]) break;
-      heap[i] = heap[c]!;
-      i = c;
-    }
-    heap[i] = item;
-  }
-  return top;
+/** 창설방에서 지표까지 뚫을 입구 */
+export function planEntrance(world: World): number[] {
+  return planNest(world, 0).tunnels[0] ?? [];
 }

@@ -1,11 +1,16 @@
 import "pixi.js/unsafe-eval";
-import { Application, Container } from "pixi.js";
+import { Application, Container, Graphics } from "pixi.js";
 import { M0 } from "../config/m0";
+import { AntView } from "../render/ants";
 import { Camera } from "../render/camera";
 import { FogView } from "../render/fog";
 import { createSurface, TerrainView } from "../render/terrain";
+import { ThingsView } from "../render/things";
+import type { AntInfo } from "../sim/colony";
 import { FixedClock } from "../sim/core/clock";
 import type { Game, GameEvent } from "../sim/game";
+
+export type Tool = "look" | "dig" | "erase";
 
 /** 게임 하나를 화면에 연결한다. 시뮬레이션은 읽기만 하고, 조작은 명령으로 보낸다. */
 export class GameView {
@@ -26,11 +31,20 @@ export class GameView {
 
   readonly camera: Camera;
   onEvent?: (e: GameEvent) => void;
+  /** 0.25초마다 부른다. 고른 개미가 없으면 undefined */
+  onUpdate?: (selected: AntInfo | undefined) => void;
   private readonly clock = new FixedClock(1000 / M0.tickRate, M0.maxTicksPerFrame);
   private readonly terrain: TerrainView;
   private readonly fog: FogView;
+  private readonly ants: AntView;
+  private readonly things: ThingsView;
+  private readonly ring = new Graphics();
   private readonly refreshSurface: () => void;
+  private tool: Tool = "look";
+  private selected = 0;
+  private drawnAnts = 0;
   private last = 0;
+  private reported = 0;
   private raf = 0;
 
   private constructor(
@@ -42,14 +56,28 @@ export class GameView {
     app.stage.addChild(stage);
     this.terrain = new TerrainView(game.world);
     this.fog = new FogView(grid);
+    this.ants = new AntView();
+    this.things = new ThingsView(game.colony);
     const { back, front, refresh } = createSurface(grid);
     this.refreshSurface = refresh;
-    stage.addChild(back, this.terrain.view, front, this.fog.view);
+    this.ring.ellipse(0, 0.1, 1.15, 0.75).stroke({ color: 0xfff1c4, width: 0.12 });
+    this.ring.visible = false;
+    stage.addChild(back, this.terrain.view, front, this.things.back, this.ring, this.ants.view, this.fog.view, this.things.marks);
     this.camera = new Camera(app.canvas, stage, grid.width, grid.height);
-    this.camera.onTap = (x, y) => game.send({ type: "digNow", x: Math.floor(x), y: Math.floor(y) });
+    this.camera.onTap = (x, y) => this.select(x, y);
+    this.camera.onPaint = (x, y) => game.send({ type: "mark", x: Math.floor(x), y: Math.floor(y), on: this.tool === "dig" });
     app.renderer.on("resize", this.onResize);
-    this.camera.lookAt(start.x, start.y - 4, Math.max(30, Math.min(58, app.canvas.clientWidth / 15)));
+    this.camera.lookAt(start.x, start.y, Math.max(30, Math.min(58, app.canvas.clientWidth / 15)));
     this.raf = requestAnimationFrame(this.loop);
+  }
+
+  setTool(tool: Tool): void {
+    this.tool = tool;
+    this.camera.painting = tool !== "look";
+  }
+  deselect(): void {
+    this.selected = 0;
+    this.reported = 0;
   }
 
   destroy(): void {
@@ -60,18 +88,53 @@ export class GameView {
 
   private readonly onResize = () => this.camera.apply();
 
+  /** 누른 곳에서 가장 가까운 개미. 손가락 굵기만큼은 빗나가도 고른다. */
+  private select(x: number, y: number): void {
+    const { ants } = this.game.colony;
+    let best = Math.max(1.2, 24 / this.camera.zoom);
+    this.selected = 0;
+    for (let i = 0; i < ants.count; i++) {
+      const d = Math.hypot(ants.x[i]! - x, ants.y[i]! - y);
+      if (d < best) {
+        best = d;
+        this.selected = ants.id[i]!;
+      }
+    }
+    this.reported = 0;
+  }
+
   private readonly loop = (now: number): void => {
     this.raf = requestAnimationFrame(this.loop);
+    const { colony } = this.game;
     const n = this.clock.advance(this.last ? now - this.last : 0);
     this.last = now;
-    for (let k = 0; k < n; k++) this.game.step();
+    for (let k = 0; k < n; k++) {
+      this.game.step();
+      this.ants.onTick(colony.ants);
+    }
     for (const e of this.game.takeEvents()) {
       if (e.type === "dug") {
-        this.terrain.patch(e.x0, e.y0, e.x1, e.y1);
-        this.fog.update(e.x0, e.y0, e.x1, e.y1);
-        if (e.y0 <= this.game.world.grid.surfaceY) this.refreshSurface();
+        const r = (e.x1 - e.x0) / 2;
+        const x = e.x0 + r;
+        const y = e.y0 + r;
+        this.terrain.patch(x, y, x, y);
+        if (y === this.game.world.grid.surfaceY) this.refreshSurface();
       }
+      if (e.type !== "refused") this.fog.update(e.x0, e.y0, e.x1, e.y1);
       this.onEvent?.(e);
+    }
+    if (this.drawnAnts !== colony.ants.count) {
+      this.drawnAnts = colony.ants.count;
+      this.ants.rebuild(this.drawnAnts, "sheet");
+    }
+    this.things.update();
+    this.ants.draw(colony.ants, this.clock.alpha, now);
+    const i = this.selected ? colony.ants.indexOf(this.selected) : -1;
+    this.ring.visible = i >= 0;
+    if (i >= 0) this.ring.position.copyFrom(this.ants.at(i));
+    if (now - this.reported > 250) {
+      this.reported = now;
+      this.onUpdate?.(this.selected ? colony.inspect(this.selected) : undefined);
     }
     this.app.render();
   };

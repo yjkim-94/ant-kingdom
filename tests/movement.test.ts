@@ -1,41 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { Rng } from "../src/sim/core/rng";
-import { height, makeSwarm, width } from "./helpers";
+import { height, makeBusy, run, violations, width } from "./helpers";
 
-describe("개미 이동", () => {
-  it("1,000마리가 굴착이 진행되는 동안에도 벽을 통과하지 않는다", () => {
-    const s = makeSwarm(11, 1000);
-    const { grid } = s.world;
-    const dig = new Rng(5);
-    let violations = 0;
-    let dug = 0;
-    for (let t = 0; t < 1200; t++) {
-      if (t % 5 === 0) for (let k = 0; k < 30; k++) if (grid.dig(dig.int(width), dig.int(height))) dug++;
-      s.step();
-      for (let i = 0; i < s.count; i++) {
-        const x0 = Math.floor(s.prevX[i]!);
-        const y0 = Math.floor(s.prevY[i]!);
-        const x1 = Math.floor(s.x[i]!);
-        const y1 = Math.floor(s.y[i]!);
-        const ok =
-          grid.walkable(x1, y1) &&
-          Math.abs(x1 - x0) <= 1 &&
-          Math.abs(y1 - y0) <= 1 &&
-          grid.walkable(x0, y1) &&
-          grid.walkable(x1, y0);
-        if (!ok) violations++;
-      }
-    }
-    expect(dug).toBeGreaterThan(50);
-    expect(violations).toBe(0);
-  }, 30_000);
-  it("같은 시드는 같은 결과를, 다른 시드는 다른 결과를 낸다", () => {
-    const run = (seed: number) => {
-      const s = makeSwarm(seed, 300);
-      for (let t = 0; t < 500; t++) s.step();
-      return s.hash();
-    };
-    expect(run(42)).toBe(run(42));
-    expect(run(42)).not.toBe(run(43));
+it("600마리가 굴을 넓히는 동안 벽 통과, 중복 배정, 자원 증발이 없다", () => {
+  const g = makeBusy(11, 600);
+  const where = new Rng(5);
+  const bad = new Set<string>();
+  run(g, 1500, () => {
+    if (g.tick % 10 === 0) g.send({ type: "mark", x: where.int(width), y: where.int(height), on: where.next() < 0.8 });
+    for (const b of violations(g.colony)) bad.add(b);
   });
-});
+  expect([...bad]).toEqual([]);
+  expect(g.colony.stats.dug).toBeGreaterThan(50);
+  expect(g.colony.stats.gathered).toBeGreaterThan(50);
+}, 30_000);

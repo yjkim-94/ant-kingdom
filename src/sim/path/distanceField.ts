@@ -1,3 +1,4 @@
+import { MinHeap } from "../core/heap";
 import type { Grid } from "../world/grid";
 
 export const UNREACHABLE = 0xffff;
@@ -5,11 +6,17 @@ const DX = [1, -1, 0, 0, 1, 1, -1, -1];
 const DY = [0, 0, 1, -1, 1, -1, 1, -1];
 const STRAIGHT = 5;
 const DIAGONAL = 7;
+const heap = new MinHeap();
 
-/** 목적지 하나까지의 거리장. 같은 목적지로 가는 모든 개미가 함께 쓴다. */
+/**
+ * 목적지 하나까지의 거리장. 같은 목적지로 가는 모든 개미가 함께 쓴다.
+ * 흙은 파이기만 하고 다시 막히지 않으므로, 새로 열린 칸 주변만 고쳐 나간다.
+ */
 export class DistanceField {
   readonly dist: Uint16Array;
-  private builtVersion = -1;
+  /** 여기까지의 굴착 기록을 반영했다. -1은 아직 계산 전 */
+  private seen = -1;
+
   constructor(
     private readonly grid: Grid,
     readonly tx: number,
@@ -18,41 +25,38 @@ export class DistanceField {
     this.dist = new Uint16Array(grid.width * grid.height);
   }
 
-  /** 지형이 바뀐 경우에만 다시 계산한다. */
   refresh(): boolean {
-    if (this.builtVersion === this.grid.version) return false;
-    this.builtVersion = this.grid.version;
     const { grid, dist } = this;
-    const w = grid.width;
-    dist.fill(UNREACHABLE);
-    if (!grid.walkable(this.tx, this.ty)) return true;
-    // 간선 비용이 최대 7이므로 버킷 8개를 돌려 쓰는 다익스트라
-    const buckets: number[][] = Array.from({ length: DIAGONAL + 1 }, () => []);
-    const start = grid.index(this.tx, this.ty);
-    dist[start] = 0;
-    buckets[0]!.push(start);
-    let pending = 1;
-    for (let d = 0; pending > 0; d++) {
-      const bucket = buckets[d % buckets.length]!;
-      while (bucket.length) {
-        const i = bucket.pop()!;
-        pending--;
-        if (dist[i] !== d) continue;
-        const x = i % w;
-        const y = (i - x) / w;
-        for (let k = 0; k < 8; k++) {
-          if (!canStep(grid, x, y, k)) continue;
-          const j = i + DX[k]! + DY[k]! * w;
-          const nd = d + (k < 4 ? STRAIGHT : DIAGONAL);
-          if (nd < dist[j]!) {
-            dist[j] = nd;
-            buckets[nd % buckets.length]!.push(j);
-            pending++;
+    const log = grid.opened;
+    if (this.seen === log.length) return false;
+    if (this.seen < 0) {
+      dist.fill(UNREACHABLE);
+      if (grid.walkable(this.tx, this.ty)) {
+        const start = grid.index(this.tx, this.ty);
+        dist[start] = 0;
+        heap.push(0, start);
+      }
+    } else {
+      for (let k = this.seen; k < log.length; k++) {
+        // 열린 칸의 이웃에서 다시 퍼뜨리면, 새로 가능해진 대각선까지 함께 반영된다.
+        const x = log[k]! % grid.width;
+        const y = Math.floor(log[k]! / grid.width);
+        if (x === this.tx && y === this.ty) dist[log[k]!] = 0;
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!grid.inside(x + dx, y + dy)) continue;
+            const i = grid.index(x + dx, y + dy);
+            if (dist[i] !== UNREACHABLE) heap.push(dist[i]!, i);
           }
-        }
       }
     }
+    this.seen = log.length;
+    this.spread();
     return true;
+  }
+
+  at(x: number, y: number): number {
+    return this.grid.inside(x, y) ? this.dist[this.grid.index(x, y)]! : UNREACHABLE;
   }
 
   /** 목적지에 더 가까운 이웃 셀 번호. 없으면 -1 */
@@ -69,6 +73,27 @@ export class DistanceField {
       }
     }
     return cell;
+  }
+
+  private spread(): void {
+    const { grid, dist } = this;
+    const w = grid.width;
+    while (heap.size) {
+      const i = heap.pop();
+      const d = heap.key;
+      if (dist[i] !== d) continue;
+      const x = i % w;
+      const y = (i - x) / w;
+      for (let k = 0; k < 8; k++) {
+        if (!canStep(grid, x, y, k)) continue;
+        const j = i + DX[k]! + DY[k]! * w;
+        const nd = d + (k < 4 ? STRAIGHT : DIAGONAL);
+        if (nd < dist[j]!) {
+          dist[j] = nd;
+          heap.push(nd, j);
+        }
+      }
+    }
   }
 }
 

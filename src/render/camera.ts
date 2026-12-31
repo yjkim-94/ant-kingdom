@@ -5,6 +5,9 @@ export class Camera {
   zoom = 10; // CSS px / 셀
   x: number;
   y: number;
+  /** true면 한 손가락 끌기가 화면 이동 대신 onPaint로 전달된다. */
+  painting = false;
+  onPaint?: (cellX: number, cellY: number) => void;
   onTap?: (cellX: number, cellY: number) => void;
   onChange?: () => void;
   private readonly pointers = new Map<number, { x: number; y: number }>();
@@ -32,7 +35,7 @@ export class Camera {
     el.addEventListener("pointerup", (e) => {
       if (this.pointers.delete(e.pointerId) && !this.multi && this.travel < 8) {
         const p = this.toCell(e.offsetX, e.offsetY);
-        this.onTap?.(p.x, p.y);
+        (this.painting ? this.onPaint : this.onTap)?.(p.x, p.y);
       }
     });
     el.addEventListener("pointercancel", (e) => this.pointers.delete(e.pointerId));
@@ -114,10 +117,21 @@ export class Camera {
       const after = Math.hypot(e.offsetX - other.x, e.offsetY - other.y);
       this.zoomAt((e.offsetX + other.x) / 2, (e.offsetY + other.y) / 2, after / Math.max(1, before));
     }
-    const share = other ? 0.5 : 1;
-    this.x -= (dx * share) / this.zoom;
-    this.y -= (dy * share) / this.zoom;
-    this.apply();
+    if (this.painting && !this.multi) {
+      // 두 손가락 확대를 시작하는 순간에 칠하지 않도록 조금 움직인 뒤부터 칠한다.
+      if (this.travel >= 8) {
+        const steps = Math.ceil(Math.hypot(dx, dy) / this.zoom / 1.5) || 1;
+        for (let k = 1; k <= steps; k++) {
+          const c = this.toCell(p.x + (dx * k) / steps, p.y + (dy * k) / steps);
+          this.onPaint?.(c.x, c.y);
+        }
+      }
+    } else {
+      const share = other ? 0.5 : 1;
+      this.x -= (dx * share) / this.zoom;
+      this.y -= (dy * share) / this.zoom;
+      this.apply();
+    }
     this.travel += Math.hypot(dx, dy);
     p.x = e.offsetX;
     p.y = e.offsetY;
