@@ -17,11 +17,15 @@ const center = async (page: Page) => {
 };
 const explored = async (page: Page) => Number((await page.locator("header b").innerText()).replace(/[^\d.]/g, ""));
 
-/** 시작 방에서 위로 파 올라간다. 처음 화면에서 방은 중앙보다 4칸 아래에 있다. */
-async function digUp(page: Page) {
-  const c = await center(page);
+/** 미니맵의 시작 방 표시로 화면 속 위치를 구해 양옆으로 파 나간다. */
+async function digSideways(page: Page) {
+  const view = (await page.locator(".stage canvas").boundingBox())!;
+  const f = await frame(page);
+  const dot = (await page.locator(".map i").boundingBox())!;
+  const x = view.x + ((dot.x + dot.width / 2 - f.x) / f.width) * view.width;
+  const y = view.y + ((dot.y + dot.height / 2 - f.y) / f.height) * view.height;
   const cell = 844 / Math.max(30, Math.min(58, 844 / 15));
-  for (let k = 2; k < 12; k++) await page.touchscreen.tap(c.x, c.y + (4 - k) * cell);
+  for (const side of [1, -1]) for (let k = 3; k < 13; k++) await page.touchscreen.tap(x + side * k * cell, y);
 }
 async function touch(page: Page, from: [number, number][], to: [number, number][]) {
   const cdp = await page.context().newCDPSession(page);
@@ -57,11 +61,11 @@ test("한 손가락으로 옮기고, 두 손가락으로 확대하고, 미니맵
 
 test("굴을 파면 안개가 걷히고, 새로고침해도 유지된다", async ({ page }) => {
   const before = await explored(page);
-  await digUp(page);
+  await digSideways(page);
   await expect.poll(() => explored(page)).toBeGreaterThan(before);
-  const after = await explored(page);
   const seed = await page.getByText(/땅 번호/).innerText();
-  await page.waitForTimeout(2200);
+  await page.waitForTimeout(2500); // 굴착과 저장이 모두 끝날 때까지
+  const after = await explored(page);
   await page.reload();
   await expect(page.getByText(seed)).toBeVisible();
   expect(await explored(page)).toBe(after);

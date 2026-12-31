@@ -3,6 +3,12 @@ import { type BenchRow, Lab, type Live } from "../app/lab";
 import type { AntMode } from "../render/ants";
 
 const COUNTS = [100, 500, 1000, 2000];
+const STAGES: [number, string][] = [
+  [0, "창설"],
+  [3, "초기"],
+  [7, "중기"],
+  [12, "후기"],
+];
 const MODES: [AntMode, string][] = [
   ["sheet", "시트"],
   ["parts", "파츠"],
@@ -13,6 +19,7 @@ export function LabScreen() {
   const host = useRef<HTMLDivElement>(null);
   const lab = useRef<Lab>(null);
   const [live, setLive] = useState<Live>();
+  const [stage, setStage] = useState(12);
   const [count, setCount] = useState(100);
   const [mode, setMode] = useState<AntMode>("sheet");
   const [speed, setSpeed] = useState(1);
@@ -22,11 +29,14 @@ export function LabScreen() {
 
   useEffect(() => {
     let alive = true;
-    Lab.create(host.current!).then(
+    Lab.create(host.current!, stage).then(
       (l) => {
         if (!alive) return l.destroy();
         lab.current = l;
         l.onStats = setLive;
+        setCount(100);
+        setMode("sheet");
+        setSpeed(1);
       },
       (e) => setMessage(`화면을 시작하지 못했습니다: ${e instanceof Error ? e.message : e}`),
     );
@@ -34,8 +44,9 @@ export function LabScreen() {
       alive = false;
       lab.current?.destroy();
       lab.current = null;
+      setLive(undefined);
     };
-  }, []);
+  }, [stage]);
 
   const busy = progress !== "";
   const ready = live !== undefined;
@@ -72,6 +83,13 @@ export function LabScreen() {
       {rows && <Report rows={rows} lab={lab.current!} onClose={() => setRows(undefined)} />}
 
       <nav>
+        <Group label="굴의 성장 단계">
+          {STAGES.map(([n, name]) => (
+            <button key={n} disabled={!ready || busy} aria-pressed={n === stage} onClick={() => setStage(n)}>
+              {name}
+            </button>
+          ))}
+        </Group>
         <Group label="개미 수">
           {COUNTS.map((n) => (
             <button key={n} disabled={!ready || busy} aria-pressed={n === count} onClick={() => choose(n, mode)}>

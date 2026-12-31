@@ -3,11 +3,12 @@ import { Application, Container, Sprite, Texture } from "pixi.js";
 import { M0 } from "../config/m0";
 import { type AntMode, AntView } from "../render/ants";
 import { Camera } from "../render/camera";
+import { PropsView } from "../render/props";
 import { createSurface, TerrainView } from "../render/terrain";
 import { Swarm } from "../sim/ants/swarm";
 import { FixedClock } from "../sim/core/clock";
 import { Rng } from "../sim/core/rng";
-import { createDemoWorld } from "../sim/world/demoWorld";
+import { createDemoWorld, type DemoWorld } from "../sim/world/demoWorld";
 import { summarize, type Summary } from "./stats";
 
 const SEED = 20;
@@ -30,7 +31,7 @@ export interface BenchRow extends Summary {
 
 /** M0 실험실: 시뮬레이션, 그리기, 측정을 연결한다. */
 export class Lab {
-  static async create(host: HTMLElement): Promise<Lab> {
+  static async create(host: HTMLElement, chambers: number): Promise<Lab> {
     const app = new Application();
     await app.init({
       preference: "webgl",
@@ -42,13 +43,12 @@ export class Lab {
       resolution: Math.min(M0.render.maxResolution, window.devicePixelRatio || 1),
     });
     host.appendChild(app.canvas);
-    return new Lab(app, host);
+    return new Lab(app, chambers);
   }
 
   onStats?: (live: Live) => void;
   readonly buildMs: number;
-  private readonly rng = new Rng(SEED);
-  private readonly world = createDemoWorld(M0.world.width, M0.world.height, M0.world.surfaceY, this.rng);
+  private readonly world: DemoWorld;
   private readonly clock = new FixedClock(1000 / M0.tickRate, M0.maxTicksPerFrame);
   private readonly terrain: TerrainView;
   private readonly ants: AntView;
@@ -66,20 +66,22 @@ export class Lab {
 
   private constructor(
     private readonly app: Application,
-    host: HTMLElement,
+    chambers: number,
   ) {
+    this.world = createDemoWorld(SEED, chambers);
+    const { grid } = this.world;
     const stage = new Container();
     app.stage.addChild(stage);
     this.terrain = new TerrainView(this.world);
     this.buildMs = this.terrain.buildMs;
     const queen = this.world.sites.find((s) => s.kind === "queen")!;
     this.ants = new AntView(queen.x, queen.y - 0.2);
-    const { back, front } = createSurface(this.world.grid);
-    stage.addChild(back, this.terrain.view, front, this.glow(queen.x, queen.y - 2, 26), this.ants.view);
-    this.camera = new Camera(app.canvas, stage, M0.world.width, M0.world.height);
+    const { back, front } = createSurface(grid);
+    stage.addChild(back, this.terrain.view, front, this.glow(queen.x, queen.y - 2, 26), new PropsView(this.world.chambers).view, this.ants.view);
+    this.camera = new Camera(app.canvas, stage, grid.width, grid.height);
     this.camera.onTap = (x, y) => this.digAt(Math.floor(x), Math.floor(y));
     app.renderer.on("resize", () => this.camera.apply());
-    this.camera.lookAt(48, 30, Math.max(34, Math.min(62, host.clientWidth / 14)));
+    this.camera.fitWorld();
     this.setAnts(100, "sheet");
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) this.hidden = true;
