@@ -18,6 +18,16 @@ export interface Report {
   lost: number;
 }
 
+/** 이어진 두 보고를 하나로 합친다. */
+export const join = (a: Report, b: Report): Report => ({
+  minutes: a.minutes + b.minutes,
+  ants: a.ants + b.ants,
+  food: a.food + b.food,
+  rooms: a.rooms + b.rooms,
+  born: a.born + b.born,
+  lost: a.lost + b.lost,
+});
+
 /**
  * 같은 시뮬레이션을 빠르게 돌려 따라잡는다. 따로 만든 공식이 없으므로 결과가 직접 지켜본 것과 같다.
  * 화면이 멈추지 않게 잘게 나누고, stop이 true를 돌려주면 거기서 끝낸다.

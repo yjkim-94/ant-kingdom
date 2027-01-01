@@ -249,3 +249,63 @@ test("진행 중에 저장 파일을 고르면 덮어쓰기 전에 묻고, 상�
     })
     .toBeLessThan(2);
 });
+
+test("따라잡는 도중에 빼앗긴 탭은 다시 시작하지도 저장하지도 않는다", async ({ page, context }) => {
+  await startGrown(page, 2);
+  await expect(page.getByRole("status")).toHaveText("저장됨");
+  await page.goto("/lab.html");
+  await store(page, { current: { savedAt: Date.now() - 24 * 3_600_000 } });
+  await page.goto("/");
+  await expect(page.getByText("따라잡는 중")).toBeVisible();
+  const other = await context.newPage();
+  await other.goto("/");
+  await other.getByRole("button", { name: "여기서 이어 하기" }).tap();
+  await expect(page.getByText("다른 탭에서 진행 중입니다")).toBeVisible();
+  await page.waitForTimeout(3000);
+  await expect(page.getByText("다른 탭에서 진행 중입니다")).toBeVisible();
+  await expect(page.locator(".frame")).toHaveCount(0);
+  await other.close();
+});
+
+test("확인 창을 띄운 채 빼앗기면 그 창으로 덮어쓸 수 없다", async ({ page, context }) => {
+  await startGrown(page, 2);
+  await button(page, "설정").tap();
+  await button(page, "새 왕국").tap();
+  await expect(page.getByText("새 왕국을 시작할까요?")).toBeVisible();
+  const other = await context.newPage();
+  await other.goto("/");
+  await other.getByRole("button", { name: "여기서 이어 하기" }).tap();
+  await expect(page.getByText("다른 탭에서 진행 중입니다")).toBeVisible();
+  await expect(page.getByText("새 왕국을 시작할까요?")).toHaveCount(0);
+  await other.close();
+});
+
+test("멈춰 둔 왕국은 앱을 닫았다 열어도 멈춰 있고, 가려진 채 시작하면 그 시간도 따라잡는다", async ({ page }) => {
+  await startGrown(page, 2);
+  await button(page, "일시정지").tap();
+  await expect(page.getByRole("status")).toHaveText("저장됨");
+  await page.goto("/lab.html");
+  await store(page, { current: { savedAt: Date.now() - 3_600_000 } });
+  await page.goto("/");
+  await expect(page.locator(".frame")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("dialog", { name: "자리를 비운 동안", exact: true })).toHaveCount(0);
+  const clock = await page.locator('header [data-chip="시각"]').innerText();
+  await page.waitForTimeout(3000);
+  expect(await page.locator('header [data-chip="시각"]').innerText()).toBe(clock);
+
+  // 가려진 채로 열렸다가 한 시간 뒤에 보이는 상황을 흉내 낸다.
+  await button(page, "1배속").tap();
+  await page.addInitScript(() => {
+    const now = Date.now.bind(Date);
+    const w = window as unknown as { shown?: boolean };
+    Object.defineProperty(document, "hidden", { get: () => !w.shown });
+    Date.now = () => now() + (w.shown ? 3_600_000 : 0);
+  });
+  await page.reload();
+  await expect(page.locator(".frame")).toBeVisible({ timeout: 20_000 });
+  await page.evaluate(() => {
+    (window as unknown as { shown: boolean }).shown = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.getByRole("dialog", { name: "자리를 비운 동안", exact: true })).toContainText("분이 흘렀습니다", { timeout: 40_000 });
+});

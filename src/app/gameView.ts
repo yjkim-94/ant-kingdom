@@ -149,6 +149,9 @@ export class GameView {
 
   destroy(): void {
     cancelAnimationFrame(this.raf);
+    // 화면 쪽 함수가 이전 화면을 붙들고 있어, 끊지 않으면 지난 화면이 계속 쌓인다.
+    this.onEvent = undefined;
+    this.onUpdate = undefined;
     this.watcher.disconnect();
     this.app.renderer.off("resize", this.onResize);
     this.app.destroy({ removeView: true }, { children: true, texture: true, textureSource: true });

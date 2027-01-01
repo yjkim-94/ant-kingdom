@@ -18,10 +18,11 @@ export function Minimap({ game, view, version }: { game: Game; view: GameView; v
   useEffect(() => {
     // 카메라는 매 프레임 바뀔 수 있어 React 상태를 거치지 않고 바로 옮긴다.
     const move = () => {
+      if (!frame.current) return; // 화면을 치우는 도중에 크기가 바뀔 수 있다
       const b = view.camera.bounds;
       const x0 = Math.max(0, b.x);
       const y0 = Math.max(0, b.y);
-      Object.assign(frame.current!.style, {
+      Object.assign(frame.current.style, {
         left: `${(x0 / grid.width) * 100}%`,
         top: `${(y0 / grid.height) * 100}%`,
         width: `${((Math.min(grid.width, b.x + b.w) - x0) / grid.width) * 100}%`,

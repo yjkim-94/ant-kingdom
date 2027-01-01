@@ -124,6 +124,21 @@ describe("이름과 지켜보기", () => {
     expect(i()).toBeGreaterThanOrEqual(0);
   });
 
+  it("지켜보기를 거듭 켰다 꺼도 수명이 끝없이 늘지 않는다", () => {
+    const g = Game.create(4);
+    const c = g.colony;
+    while (c.stats.hatched < 6) g.step();
+    const [id] = c.watched;
+    const i = c.ants.indexOf(id!);
+    c.ants.age[i] = LIFE.lifespan.max * WATCH.life - 100;
+    for (let k = 0; k < 20; k++) {
+      c.watch(id!, false);
+      c.watch(id!, true);
+    }
+    run(g, 101);
+    expect(c.ants.indexOf(id!)).toBe(-1);
+  });
+
   it("이름은 다듬고, 지켜보기는 다섯까지다", () => {
     const g = load();
     const c = g.colony;

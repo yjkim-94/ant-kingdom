@@ -7,7 +7,7 @@ import { SPECIES } from "../config/species";
 import { decodeSave, encodeSave } from "../save/file";
 import { fromSave, toSave } from "../save/format";
 import { loadGame } from "../save/load";
-import { catchUp, offlineTicks, type Report } from "../save/offline";
+import { catchUp, join, offlineTicks, type Report } from "../save/offline";
 import { claim } from "../save/claim";
 import { clearSaves, writeSave } from "../save/store";
 import { type Command, Game } from "../sim/game";
@@ -38,6 +38,23 @@ const SPEEDS = [1, 2, 4, 0];
 const KINDS = Object.keys(BUILD.sizes) as BuildKind[];
 /** 다른 페이지 안에 들어 있으면 파일 내려받기가 막히므로 단추를 숨긴다. */
 const canDownload = window.self === window.top;
+/** 멈춰 둔 채 앱이 닫혀도 다시 열 때 멈춘 상태로 이어 간다. */
+const PAUSED = "ant-kingdom-paused";
+const wasPaused = () => {
+  try {
+    return localStorage.getItem(PAUSED) === "yes";
+  } catch {
+    return false;
+  }
+};
+const rememberPause = (paused: boolean) => {
+  try {
+    if (paused) localStorage.setItem(PAUSED, "yes");
+    else localStorage.removeItem(PAUSED);
+  } catch {
+    // 저장할 수 없으면 이번에만 적용된다
+  }
+};
 const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]!;
 
 type Phase =
@@ -63,14 +80,17 @@ export function GameScreen() {
   const [status, setStatus] = useState("");
   const [tool, setTool] = useState<Tool>("look");
   const [kind, setKind] = useState<BuildKind>("storage");
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState(() => (wasPaused() ? 0 : 1));
   const [selected, setSelected] = useState<Selected>();
   const [ghost, setGhost] = useState<Ghost>();
   const [sheet, setSheet] = useState<"policy" | "settings" | "restart" | "story" | "import">();
   const [report, setReport] = useState<Report>();
   const skip = useRef(false);
   /** 화면을 다시 만들어도 이어지는 배속 */
-  const speedNow = useRef(1);
+  const speedNow = useRef(speed);
+  /** 왕국을 맡을 때와 빼앗길 때마다 오른다. 기다리는 사이 값이 달라졌으면 그 일은 그만둔다. */
+  const turn = useRef(0);
+  const owner = useRef(false);
 
   const begin = useCallback((g: Game, words: string) => {
     setGame(g);
@@ -81,13 +101,24 @@ export function GameScreen() {
   /** 자리를 비운 만큼 따라잡은 뒤 시작한다. */
   const resume = useCallback(
     async (g: Game, awayMs: number, words: string) => {
-      const ticks = offlineTicks(awayMs);
+      const mine = turn.current;
+      const stale = () => turn.current !== mine;
+      let total: Report | undefined;
+      let ticks = offlineTicks(awayMs);
       if (ticks > 0) {
         skip.current = false;
         setGame(undefined);
-        setPhase({ at: "away", share: 0 });
-        setReport(await catchUp(g, ticks, (share) => setPhase({ at: "away", share }), () => skip.current));
       }
+      while (ticks > 0) {
+        setPhase({ at: "away", share: 0 });
+        const since = Date.now();
+        const part = await catchUp(g, ticks, (share) => !stale() && setPhase({ at: "away", share }), () => skip.current || stale());
+        if (stale()) return;
+        total = total ? join(total, part) : part;
+        // 따라잡는 도중에 또 자리를 비웠으면 그 시간도 따라잡는다.
+        ticks = skip.current ? 0 : offlineTicks(Date.now() - since);
+      }
+      if (total) setReport(total);
       begin(g, words);
     },
     [begin],
@@ -96,16 +127,23 @@ export function GameScreen() {
   const enter = useCallback(
     async (steal: boolean) => {
       const mine = await claim(steal, () => {
+        owner.current = false;
+        turn.current++;
+        setSheet(undefined);
+        setReport(undefined);
         setGame(undefined);
         setPhase({ at: "elsewhere" });
       });
       if (!mine) return setPhase({ at: "elsewhere" });
+      owner.current = true;
+      const now = ++turn.current;
       await loadGame().then(
       (found) => {
+        if (turn.current !== now) return;
         if (!found) return setPhase({ at: "start" });
-        void resume(found.game, Date.now() - found.savedAt, found.recovered ? "최신 저장본을 읽지 못해 조금 전 저장본으로 이어 합니다" : "");
+        void resume(found.game, speedNow.current ? Date.now() - found.savedAt : 0, found.recovered ? "최신 저장본을 읽지 못해 조금 전 저장본으로 이어 합니다" : "");
       },
-      (e) => setPhase({ at: "broken", reason: errorText(e) }),
+      (e) => turn.current === now && setPhase({ at: "broken", reason: errorText(e) }),
       );
     },
     [resume],
@@ -115,7 +153,7 @@ export function GameScreen() {
   }, [enter]);
 
   const save = useCallback(async () => {
-    if (!game) return;
+    if (!game || !owner.current) return;
     try {
       await writeSave(toSave(game, Date.now()));
       setStatus("저장됨");
@@ -133,7 +171,8 @@ export function GameScreen() {
   // 화면을 벗어날 때 저장하고, 오래 비웠다 돌아오면 그동안을 따라잡는다.
   useEffect(() => {
     if (!game) return;
-    let left = 0;
+    // 가려진 채로 시작했으면 그때부터 자리를 비운 것이다.
+    let left = document.hidden ? Date.now() : 0;
     const onChange = () => {
       if (document.hidden) {
         left = Date.now();
@@ -213,6 +252,7 @@ export function GameScreen() {
   const pickSpeed = (n: number) => {
     setSpeed(n);
     speedNow.current = n;
+    rememberPause(n === 0);
     view?.setSpeed(n);
   };
   const close = () => {
@@ -221,10 +261,11 @@ export function GameScreen() {
   };
   const start = async (species: string) => {
     void navigator.storage?.persist?.(); // 브라우저가 저장본을 함부로 지우지 않게 부탁한다
+    const mine = turn.current;
     await clearSaves().catch(() => {});
+    if (turn.current !== mine) return;
     setReport(undefined);
-    setSpeed(1);
-    speedNow.current = 1;
+    pickSpeed(1);
     begin(Game.create(newSeed(), species), "여왕이 첫 알을 낳습니다. 잠시 지켜보세요");
   };
   const restart = () => {
@@ -235,8 +276,10 @@ export function GameScreen() {
   };
   const incoming = useRef<Game>(undefined);
   const importFile = async (file: File) => {
+    const mine = turn.current;
     try {
       const g = fromSave(decodeSave(await file.text()));
+      if (turn.current !== mine) return;
       if (game) {
         // 지금 왕국을 덮어쓰게 되므로 먼저 묻는다.
         incoming.current = g;
@@ -445,7 +488,7 @@ export function GameScreen() {
           </div>
         </Sheet>
       )}
-      {sheet === "import" && incoming.current && (
+      {sheet === "import" && game && incoming.current && (
         <Sheet title="이 왕국을 불러올까요?" onClose={() => setSheet(undefined)}>
           <p>
             {clockText(incoming.current.tick)}, 개미 {incoming.current.colony.ants.count}마리의 왕국입니다. 지금 왕국은 지워지고 되돌릴 수 없습니다.
@@ -464,7 +507,7 @@ export function GameScreen() {
           </div>
         </Sheet>
       )}
-      {sheet === "restart" && (
+      {sheet === "restart" && game && (
         <Sheet title="새 왕국을 시작할까요?" onClose={() => setSheet(undefined)}>
           <p>지금 왕국은 지워지고 되돌릴 수 없습니다.</p>
           <div className="row">

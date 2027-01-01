@@ -175,6 +175,9 @@ export interface RoomInfo {
   expand: { soil: number; special: number; problem?: Obstacle };
 }
 
+/** 지켜보기를 켰다 껐다 해도 넘을 수 없는 나이(틱) */
+const OLDEST = LIFE.lifespan.max * WATCH.life;
+
 export class Colony {
   readonly ants: Ants;
   readonly tasks: TaskManager;
@@ -629,7 +632,7 @@ export class Colony {
     const i = this.ants.indexOf(id);
     if (!on) {
       // 본래 수명을 넘긴 개미가 놓아주자마자 죽지 않게 작별할 시간을 준다.
-      if (i >= 0) this.ants.life[i] = Math.max(this.ants.life[i]!, this.ants.age[i]! + WATCH.farewell);
+      if (i >= 0) this.ants.life[i] = Math.max(this.ants.life[i]!, Math.min(this.ants.age[i]! + WATCH.farewell, OLDEST));
       return this.watched.delete(id);
     }
     if (i < 0 || this.watched.size >= WATCH.max) return false;
@@ -749,7 +752,8 @@ export class Colony {
   }
   /** 지켜보는 개미는 오래 산다. */
   private lifeOf(i: number): number {
-    return this.ants.life[i]! * (this.watched.has(this.ants.id[i]!) ? WATCH.life : 1);
+    const life = this.ants.life[i]!;
+    return this.watched.has(this.ants.id[i]!) ? Math.min(life * WATCH.life, OLDEST) : life;
   }
 
   private die(i: number, starved: boolean, tick: number): void {
