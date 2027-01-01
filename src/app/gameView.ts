@@ -3,10 +3,12 @@ import { Application, Container, Graphics } from "pixi.js";
 import { M0 } from "../config/m0";
 import { AntView } from "../render/ants";
 import { Camera } from "../render/camera";
-import { createGlow } from "../render/glow";
+import { GlowView } from "../render/glow";
 import { ItemsView } from "../render/items";
+import { queenStand } from "../render/field";
 import { FogView } from "../render/fog";
-import { createSurface, TerrainView } from "../render/terrain";
+import { SurfaceView } from "../render/surface";
+import { TerrainView } from "../render/terrain";
 import { ThingsView } from "../render/things";
 import type { BuildKind } from "../config/build";
 import { RoomLabels } from "../render/labels";
@@ -50,11 +52,16 @@ export class GameView {
   private readonly ants: AntView;
   private readonly things: ThingsView;
   private readonly items: ItemsView;
-  private readonly glow = createGlow(24);
+  private readonly glow: GlowView;
+  private readonly surface: SurfaceView;
+  private looks = -1;
+  /** 새로 파였지만 아직 그리지 않은 칸 */
+  private readonly toPaint: { x: number; y: number }[] = [];
+  /** 그림의 시간. 일시정지하면 멈춘다. */
+  private pictureMs = 0;
   private readonly labels: RoomLabels;
   private readonly overlay = new Graphics();
   private readonly ring = new Graphics();
-  private readonly refreshSurface: () => void;
   private tool: Tool = "look";
   private kind: BuildKind = "storage";
   private spot?: { x: number; y: number };
@@ -69,25 +76,28 @@ export class GameView {
     private readonly app: Application,
     private readonly game: Game,
   ) {
-    const { grid, start } = game.world;
+    const { grid } = game.world;
     const stage = new Container();
     app.stage.addChild(stage);
-    this.terrain = new TerrainView(game.world);
+    this.terrain = new TerrainView(game.world, game.colony.rooms.done);
     this.fog = new FogView(grid);
-    this.ants = new AntView();
+    this.ants = new AntView(grid);
     this.things = new ThingsView(game.colony);
     this.labels = new RoomLabels(game.colony);
     this.items = new ItemsView(game.colony);
-    const { back, front, refresh } = createSurface(grid);
-    this.refreshSurface = refresh;
+    this.surface = new SurfaceView(grid, game.colony);
+    this.glow = new GlowView(grid);
     this.ring.ellipse(0, 0.1, 1.15, 0.75).stroke({ color: 0xfff1c4, width: 0.12 });
     this.ring.visible = false;
-    stage.addChild(back, this.terrain.view, front, this.things.back, this.glow, this.items.heaps, this.ring, this.ants.view, this.items.brood, this.fog.view, this.things.marks, this.overlay, this.labels.view);
+    // 지도 밖: 위로는 하늘, 아래로는 깊은 땅이 이어진다.
+    const beyond = new Graphics().rect(0, -80, grid.width, 80.1).fill(0xa3d2d9).rect(0, grid.height - 0.1, grid.width, 90).fill(0x1d1510);
+    stage.addChild(beyond, this.surface.back, this.terrain.view, this.glow.view, this.surface.mound, this.surface.front, this.things.back, this.items.heaps, this.ring, this.ants.view, this.items.brood, this.fog.view, this.things.marks, this.overlay, this.labels.view);
     this.camera = new Camera(app.canvas, stage, grid.width, grid.height);
     this.camera.onTap = (x, y) => this.tap(x, y);
     this.camera.onPaint = (x, y) => game.send({ type: "mark", x: Math.floor(x), y: Math.floor(y), on: this.tool === "dig" });
     app.renderer.on("resize", this.onResize);
-    this.camera.lookAt(start.x, start.y, Math.max(30, Math.min(58, app.canvas.clientWidth / 15)));
+    const { x, y } = queenStand(grid, game.colony.queen);
+    this.camera.lookAt(x, y, Math.max(30, Math.min(58, app.canvas.clientWidth / 15)));
     this.raf = requestAnimationFrame(this.loop);
   }
 
@@ -144,7 +154,8 @@ export class GameView {
     let near = Number.POSITIVE_INFINITY;
     let id = 0;
     for (let i = 0; i < ants.count; i++) {
-      const d = Math.hypot(ants.x[i]! - x, ants.y[i]! - y);
+      const p = this.ants.at(i);
+      const d = Math.hypot(p.x - x, p.y - y);
       if (d < near) {
         near = d;
         id = ants.id[i]!;
@@ -175,20 +186,39 @@ export class GameView {
       for (const i of cells) this.overlay.rect(i % w, Math.floor(i / w), 1, 1);
       if (cells.length) this.overlay.fill({ color, alpha });
     };
+    /** 칸 묶음의 바깥 테두리만 한 줄로 */
+    const outline = (cells: readonly number[], color: number) => {
+      const has = new Set(cells);
+      for (const i of cells) {
+        const x = i % w;
+        const y = Math.floor(i / w);
+        if (!has.has(i - w)) this.overlay.moveTo(x, y).lineTo(x + 1, y);
+        if (!has.has(i + w)) this.overlay.moveTo(x, y + 1).lineTo(x + 1, y + 1);
+        if (!has.has(i - 1)) this.overlay.moveTo(x, y).lineTo(x, y + 1);
+        if (!has.has(i + 1)) this.overlay.moveTo(x + 1, y).lineTo(x + 1, y + 1);
+      }
+      if (cells.length) this.overlay.stroke({ color, width: 0.18, cap: "round", join: "round" });
+    };
     if (this.ghost) {
       const color = this.ghost.problem ? 0xff5a3c : 0x9be36b;
       paint(this.ghost.path, color, 0.25);
-      paint(this.ghost.cells, color, 0.5);
+      paint(this.ghost.cells, color, 0.34);
+      outline(this.ghost.cells, this.ghost.problem ? 0xffb09c : 0xe2ffc4);
       this.overlay.circle(this.ghost.x + 0.5, this.ghost.y + 0.5, 0.4).fill(color);
     }
     const room = this.room ? colony.rooms.get(this.room) : undefined;
-    if (room) paint(room.cells, 0xfff1c4, 0.16);
+    if (room) {
+      paint(room.cells, 0xfff1c4, 0.12);
+      outline(room.cells, 0xffe7a8);
+    }
   }
 
   private readonly loop = (now: number): void => {
     this.raf = requestAnimationFrame(this.loop);
     const { colony } = this.game;
-    const n = this.clock.advance(this.last ? now - this.last : 0);
+    const elapsed = this.last ? now - this.last : 0;
+    const n = this.clock.advance(elapsed);
+    this.pictureMs += Math.min(100, elapsed) * Math.min(2, this.clock.speed);
     this.last = now;
     for (let k = 0; k < n; k++) {
       this.game.step();
@@ -200,16 +230,24 @@ export class GameView {
         const r = (e.x1 - e.x0) / 2;
         const x = e.x0 + r;
         const y = e.y0 + r;
-        this.terrain.patch(x, y, x, y);
-        if (y === this.game.world.grid.surfaceY) this.refreshSurface();
+        this.toPaint.push({ x, y });
       }
       if (e.type === "dug" || e.type === "revealed") this.fog.update(e.x0, e.y0, e.x1, e.y1);
       this.onEvent?.(e);
     }
+    // 한 프레임에 한 곳씩만 구워 배속에서도 끊기지 않게 한다.
+    const spot = this.toPaint.shift();
+    if (spot) this.terrain.patch(spot.x, spot.y, spot.x, spot.y);
+    if (this.looks !== colony.rooms.revision) {
+      this.looks = colony.rooms.revision;
+      this.terrain.setRooms(colony.rooms.done);
+    }
+    this.surface.update(now);
     this.things.update();
     this.items.update();
-    this.ants.draw(colony.ants, colony.queen, this.clock.alpha, now);
-    this.glow.position.set(colony.queen.x, colony.queen.y - 1.5);
+    const stand = queenStand(this.game.world.grid, colony.queen);
+    this.ants.draw(colony.ants, colony.queen, stand, this.clock.alpha, this.pictureMs);
+    this.glow.update(stand.x, stand.y - 1.2);
     const i = this.selected ? colony.ants.indexOf(this.selected) : -1;
     this.ring.visible = i >= 0;
     if (i >= 0) this.ring.position.copyFrom(this.ants.at(i));

@@ -23,8 +23,7 @@ test.afterEach(() => expect(errors).toEqual([]));
 
 const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name });
 const frame = async (page: Page) => (await page.locator(".frame").boundingBox())!;
-const number = async (page: Page, label: string) =>
-  Number((await page.locator("header span", { hasText: new RegExp(`^${label} `) }).innerText()).match(/[\d.]+/)![0]);
+const number = async (page: Page, label: string) => Number((await page.locator(`header [data-chip="${label}"]`).innerText()).match(/\d[\d.]*/)![0]);
 const CELL = 844 / Math.max(30, Math.min(58, 844 / 15));
 
 async function start(page: Page) {
@@ -58,6 +57,7 @@ async function touch(page: Page, from: [number, number][], to: [number, number][
   for (let s = 1; s <= 8; s++)
     await send("touchMove", from.map(([x, y], i) => [x + ((to[i]![0] - x) * s) / 8, y + ((to[i]![1] - y) * s) / 8]));
   await send("touchEnd", []);
+  await page.waitForTimeout(150); // 손을 떼자마자 누르면 브라우저가 그 누름을 버린다
 }
 /** 저장소의 값을 읽거나 바꾼다. */
 const store = (page: Page, edits: Record<string, unknown> = {}) =>
@@ -134,10 +134,10 @@ test("굴 파기로 칠해도 화면이 움직이지 않고, 개미를 누르면
 
   await button(page, "보기").tap();
   const panel = page.getByLabel("개미 상세정보");
-  for (let k = 0; k < 15 && !(await panel.isVisible()); k++) {
-    const p = await at(page, home.x + (k % 5) - 1.5, home.y + 1.5 - Math.floor(k / 5));
+  for (let k = 0; k < 36 && !(await panel.isVisible()); k++) {
+    const p = await at(page, home.x + (k % 6) * 1.2 - 2.5, home.y + 2 - Math.floor(k / 6) * 0.8);
     await page.touchscreen.tap(p.x, p.y);
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(120);
   }
   await expect(panel).toContainText(/일꾼 \d+번/);
   await expect(panel).toContainText("목적지");
@@ -182,7 +182,7 @@ test("방을 짓고, 방 정보에서 넓히고, 정책을 바꾼다", async ({ 
 
 test("최신 저장본이 손상되면 백업으로 이어 하고, 둘 다 손상되면 덮어쓰지 않고 알린다", async ({ page }) => {
   await startGrown(page, 3);
-  await expect(page.getByText("저장됨")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("저장됨");
   // 최신본을 2분 전 것으로 만들면 다음 저장 때 백업으로 넘어간다.
   await store(page, { current: { savedAt: Date.now() - 100_000 } });
   await expect.poll(async () => (await store(page)).previous !== undefined, { timeout: 12_000 }).toBe(true);
@@ -192,7 +192,7 @@ test("최신 저장본이 손상되면 백업으로 이어 하고, 둘 다 손�
   await expect(page.getByText("조금 전 저장본으로 이어 합니다")).toBeVisible({ timeout: 20_000 });
   expect((await store(page)).broken?.version).toBe(999);
 
-  await expect(page.getByText("저장됨")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("저장됨");
   await page.goto("/lab.html");
   await store(page, { current: { version: 999 }, previous: { version: 999 } });
   await page.goto("/");
@@ -201,17 +201,17 @@ test("최신 저장본이 손상되면 백업으로 이어 하고, 둘 다 손�
   expect((await store(page)).current?.version).toBe(999);
   await button(page, "새로 시작").tap();
   await start(page);
-  await expect(page.getByText("저장됨")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("저장됨");
 });
 
 test("오래 비웠다 돌아오면 그동안을 따라잡아 알려 준다", async ({ page }) => {
   await startGrown(page, 3);
-  await expect(page.getByText("저장됨")).toBeVisible();
-  const clock = await page.locator("header b").innerText();
+  await expect(page.getByRole("status")).toHaveText("저장됨");
+  const clock = await page.locator('header [data-chip="시각"]').innerText();
   await page.goto("/lab.html");
   await store(page, { current: { savedAt: Date.now() - 3_600_000 } });
   await page.goto("/");
   await expect(page.getByRole("dialog", { name: "자리를 비운 동안", exact: true })).toContainText("6분이 흘렀습니다", { timeout: 40_000 });
   await button(page, "확인").tap();
-  expect(await page.locator("header b").innerText()).not.toBe(clock);
+  expect(await page.locator('header [data-chip="시각"]').innerText()).not.toBe(clock);
 });

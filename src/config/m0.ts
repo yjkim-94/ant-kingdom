@@ -11,6 +11,6 @@ export const M0 = {
     /** 화면상 몸길이(셀) */
     lengthCells: 1.7,
   },
-  render: { texelsPerCell: 24, chunkCells: 16, maxResolution: 2 },
+  render: { texelsPerCell: 32, chunkCells: 16, maxResolution: 2 },
   bench: { warmupMs: 1000, sampleMs: 5000, counts: [100, 500, 1000] },
 } as const;

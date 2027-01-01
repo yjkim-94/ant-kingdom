@@ -837,7 +837,7 @@ export class Colony {
     const task = this.tasks.get(ants.task[i]!)!;
     const x = task.target % grid.width;
     const y = Math.floor(task.target / grid.width);
-    task.progress += 1 / (COLONY.dig.ticks * (0.4 + (0.6 * grid.hardness[task.target]!) / 128));
+    task.progress += POLICIES[this.policy].digging / (COLONY.dig.ticks * (0.4 + (0.6 * grid.hardness[task.target]!) / 128));
     if (task.progress < 1) return;
     this.tasks.complete(task.id);
     this.marks[task.target] = Mark.None;

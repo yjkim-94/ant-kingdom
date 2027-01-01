@@ -1,4 +1,5 @@
 import { type ChamberKind, GROWTH, NEST } from "../../config/nest";
+import { WORLD } from "../../config/world";
 import { valueNoise } from "../core/noise";
 import { MinHeap } from "../core/heap";
 import { Rng } from "../core/rng";
@@ -58,7 +59,10 @@ export function planNest(world: World, count: number): NestPlan {
   plan.entrance = dug;
   dug = [];
   /** 통로마다 지금까지 내려간 끝 */
-  const tips = new Map<number, Point>([[0, { x: start.x, y: start.y }]]);
+  const tips = new Map<number, Point>();
+  // 본통로는 창설방의 옆으로 나가서 내려간다. 여왕이 선 바닥을 뚫지 않는다.
+  const exit = nearestOpen(grid, { x: clampX(start.x + side * (WORLD.start.rx + 2.5), 5) | 0, y: start.y + 2 });
+  tips.set(0, tunnel(start, exit) ? exit : { x: start.x, y: start.y });
 
   for (const [index, spec] of GROWTH.slice(0, count).entries()) {
     const rng = new Rng(seed ^ Math.imul(index + 1, 0x9e3779b1));

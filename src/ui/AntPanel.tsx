@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import type { AntInfo } from "../sim/colony";
 import { Load } from "../sim/ants/ants";
 
@@ -34,9 +35,11 @@ export function AntPanel({ ant, onClose }: { ant: AntInfo; onClose: () => void }
   const hunger = ant.hunger < 0.5 ? "배부름" : ant.hunger < 0.9 ? "출출함" : "배고픔";
   return (
     <aside className="panel" aria-label="개미 상세정보">
-      <h2>일꾼 {ant.id}번</h2>
+      <h2>
+        <Icon name="ant" size={20} /> 일꾼 {ant.id}번
+      </h2>
       <button className="close" aria-label="닫기" onClick={onClose}>
-        ×
+        <Icon name="close" size={18} />
       </button>
       <dl>
         <dt>지금</dt>

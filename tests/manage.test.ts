@@ -125,42 +125,42 @@ describe("건설", () => {
 });
 
 describe("정책", () => {
-  /** 정책만 다르게 하고 같은 시점부터 8분 동안 한 일의 비율 */
-  const shares = (policy: PolicyId) => {
-    const g = load();
-    g.send({ type: "policy", policy });
-    const n = { total: 0, dig: 0, forage: 0, explore: 0, feed: 0 };
-    run(g, 8 * MIN, () => {
-      if (g.tick % 10) return;
-      const { ants } = g.colony;
-      for (let i = 0; i < ants.count; i++) {
-        if (ants.job[i] === Job.Rest) continue;
-        n.total++;
-        if (ants.job[i] === Job.Dig) n.dig++;
-        if (ants.job[i] === Job.Forage) n.forage++;
-        if (ants.job[i] === Job.Explore) n.explore++;
-      }
-    });
-    expect(violations(g.colony)).toEqual([]);
-    const { colony } = g;
-    return {
-      dig: n.dig / n.total,
-      explore: n.explore / n.total,
-      food: colony.stats.gathered,
-      laid: colony.queen.laid,
-      dug: colony.stats.dug,
-      seen: g.world.grid.explored.reduce((a, b) => a + b, 0),
-    };
+  /** 땅 세 곳에서 정책만 다르게 하고 같은 시점부터 8분 동안 한 일의 합 */
+  const results = (policy: PolicyId, saves: unknown[]) => {
+    const sum = { exploring: 0, food: 0, laid: 0, dug: 0, seen: 0 };
+    for (const save of saves) {
+      const g = fromSave(structuredClone(save));
+      const { colony, world } = g;
+      const before = { food: colony.stock.food, laid: colony.queen.laid, dug: colony.stats.dug };
+      g.send({ type: "policy", policy });
+      run(g, 8 * MIN, () => {
+        if (g.tick % 10) return;
+        for (let i = 0; i < colony.ants.count; i++) if (colony.ants.job[i] === Job.Explore) sum.exploring++;
+      });
+      expect(violations(colony)).toEqual([]);
+      sum.food += colony.stock.food - before.food;
+      sum.laid += colony.queen.laid - before.laid;
+      sum.dug += colony.stats.dug - before.dug;
+      sum.seen += world.grid.explored.reduce((a, b) => a + b, 0);
+    }
+    return sum;
   };
   it("같은 왕국에서 정책만 바꾸면 하는 일과 결과가 달라진다", () => {
-    const base = shares("balanced");
-    expect(shares("build").dug).toBeGreaterThan(base.dug * 1.05);
-    expect(shares("breed").laid).toBeGreaterThan(base.laid);
-    const explore = shares("explore");
-    expect(explore.explore).toBeGreaterThan(base.explore);
+    const saves = [5, 9].map((seed) => {
+      const g = Game.create(seed);
+      run(g, 14 * MIN);
+      return toSave(g, 0);
+    });
+    saves.push(grown as (typeof saves)[0]);
+    const base = results("balanced", saves);
+    const explore = results("explore", saves);
+    const food = results("food", saves);
+    expect(results("build", saves).dug).toBeGreaterThan(base.dug * 1.05);
+    expect(results("breed", saves).laid).toBeGreaterThan(base.laid * 1.3);
+    expect(explore.exploring).toBeGreaterThan(base.exploring);
     expect(explore.seen).toBeGreaterThan(base.seen * 1.05);
-    const food = shares("food");
-    expect(food.dug).toBeLessThan(base.dug);
+    expect(food.dug).toBeLessThan(base.dug * 0.9);
+    expect(food.food).toBeGreaterThan(base.food);
   }, 60_000);
   it("모든 정책에 이름과 설명이 있다", () => {
     for (const p of Object.values(POLICIES)) expect(p.name.length * p.about.length).toBeGreaterThan(0);

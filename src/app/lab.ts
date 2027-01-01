@@ -3,12 +3,14 @@ import { Application, Container } from "pixi.js";
 import { M0 } from "../config/m0";
 import { type AntMode, AntView } from "../render/ants";
 import { Camera } from "../render/camera";
-import { createGlow } from "../render/glow";
-import { createSurface, TerrainView } from "../render/terrain";
+import { GlowView } from "../render/glow";
+import { SurfaceView } from "../render/surface";
+import { TerrainView } from "../render/terrain";
 import { Game } from "../sim/game";
 import { FixedClock } from "../sim/core/clock";
 import { Rng } from "../sim/core/rng";
 import { createDemoWorld, type DemoWorld } from "../sim/world/demoWorld";
+import { queenStand } from "../render/field";
 import { summarize, type Summary } from "./stats";
 
 const SEED = 20;
@@ -73,14 +75,15 @@ export class Lab {
     const { grid } = this.world;
     const stage = new Container();
     app.stage.addChild(stage);
-    this.terrain = new TerrainView(this.world);
+    this.terrain = new TerrainView(this.world, this.world.plan.chambers);
     this.buildMs = this.terrain.buildMs;
     this.room = this.world.plan.chambers.find((c) => c.kind === "queen") ?? this.world.start;
-    this.ants = new AntView();
-    const glow = createGlow(26);
-    glow.position.set(this.room.x, this.room.y - 2);
-    const { back, front } = createSurface(grid);
-    stage.addChild(back, this.terrain.view, front, glow, this.ants.view);
+    this.ants = new AntView(grid);
+    const glow = new GlowView(grid);
+    glow.update(this.room.x, this.room.y);
+    const { colony } = new Game(this.world, new Rng(SEED), 0, undefined, { frozen: true, plan: this.world.plan });
+    const surface = new SurfaceView(grid, colony);
+    stage.addChild(surface.back, this.terrain.view, glow.view, surface.front, this.ants.view);
     this.camera = new Camera(app.canvas, stage, grid.width, grid.height);
     this.camera.onTap = (x, y) => this.digAt(Math.floor(x), Math.floor(y));
     app.renderer.on("resize", () => this.camera.apply());
@@ -172,7 +175,7 @@ export class Lab {
     }
     const t = performance.now();
     this.game.takeEvents();
-    this.ants.draw(this.game.colony.ants, this.game.colony.queen, this.clock.alpha, now);
+    this.ants.draw(this.game.colony.ants, this.game.colony.queen, queenStand(this.world.grid, this.game.colony.queen), this.clock.alpha, now);
     this.app.render();
     this.draws.push(performance.now() - t);
 

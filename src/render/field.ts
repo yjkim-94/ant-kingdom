@@ -1,3 +1,5 @@
+import type { Grid } from "../sim/world/grid";
+
 // 3차 B-스플라인 가중치: 격자의 계단을 곡선 경계로 바꾼다.
 export const splineWeights = (T: number) =>
   Array.from({ length: T }, (_, i) => {
@@ -37,4 +39,57 @@ function makeNoise(): Float32Array {
       }
   }
   return out;
+}
+
+/** 0~1로 자른 뒤 부드럽게 잇는다. */
+export const smooth = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+
+/** 네 점을 이어 읽는 잡음. 확대해도 네모난 조각이 보이지 않는다. */
+export function smoothNoise(x: number, y: number): number {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const u = x - x0;
+  const v = y - y0;
+  const M = NOISE - 1;
+  const row0 = (y0 & M) * NOISE;
+  const row1 = ((y0 + 1) & M) * NOISE;
+  const c0 = x0 & M;
+  const c1 = (x0 + 1) & M;
+  return (noise[row0 + c0]! * (1 - u) + noise[row0 + c1]! * u) * (1 - v) + (noise[row1 + c0]! * (1 - u) + noise[row1 + c1]! * u) * v;
+}
+
+/** 그 자리에서 아래로 내려가 만나는 바닥의 높이. 통로처럼 깊으면 제자리 */
+export function floorUnder(grid: Grid, at: { x: number; y: number }): number {
+  const x = Math.floor(at.x);
+  let y = Math.floor(at.y);
+  for (let k = 0; k < 4 && grid.walkable(x, y + 1); k++) y++;
+  return (grid.walkable(x, y + 1) ? Math.floor(at.y) : y) + 0.88;
+}
+
+/** 그림 속 여왕이 설 자리. 가까운 곳에서 좌우로 평평한 바닥을 찾고, 없으면 제자리(firm: false) */
+export function queenStand(grid: Grid, at: { x: number; y: number }): { x: number; y: number; firm: boolean; left: number; right: number } {
+  const cx = Math.floor(at.x);
+  const cy = Math.floor(at.y);
+  const floor = (x: number) => {
+    if (!grid.walkable(x, cy)) return undefined;
+    for (let y = cy; y < cy + 5; y++) if (!grid.walkable(x, y + 1)) return y;
+    return undefined;
+  };
+  for (let k = 0; k <= 12; k++) {
+    const dx = k % 2 ? (k + 1) / 2 : -k / 2;
+    const here = floor(cx + dx);
+    if (here === undefined) continue;
+    let flat = true;
+    for (let j = -2; flat && j <= 2; j++) {
+      const y = floor(cx + dx + j);
+      flat = y !== undefined && Math.abs(y - here) <= 1;
+    }
+    if (flat) return { x: dx ? cx + dx + 0.5 : at.x, y: here + 0.88, firm: true, left: 0, right: 0 };
+  }
+  // 받칠 바닥이 없으면 양쪽 벽을 잇는 흙 선반 위에 세운다.
+  let left = cx;
+  let right = cx + 1;
+  for (let k = 0; k < 9 && grid.walkable(left - 1, cy + 1); k++) left--;
+  for (let k = 0; k < 9 && grid.walkable(right, cy + 1); k++) right++;
+  return { x: (left + right) / 2, y: cy + 1.1, firm: false, left, right };
 }

@@ -11,6 +11,7 @@ import { catchUp, offlineTicks, type Report } from "../save/offline";
 import { clearSaves, writeSave } from "../save/store";
 import { type Command, Game } from "../sim/game";
 import { AntPanel } from "./AntPanel";
+import { Icon, type IconName } from "./Icon";
 import { Minimap } from "./Minimap";
 import { RoomPanel } from "./RoomPanel";
 import { ImportButton, PolicySheet, Sheet, StartScreen } from "./Sheets";
@@ -23,12 +24,13 @@ const HINTS: Record<Tool, string> = {
   erase: "표시한 곳을 문질러 지우세요. 이동은 두 손가락",
   build: "방을 지을 곳을 누르세요",
 };
-const TOOLS: [Tool, string][] = [
-  ["look", "보기"],
-  ["dig", "굴 파기"],
-  ["erase", "지우기"],
-  ["build", "방 짓기"],
+const TOOLS: [Tool, string, string, IconName][] = [
+  ["look", "보기", "보기", "look"],
+  ["dig", "굴 파기", "파기", "dig"],
+  ["erase", "지우기", "지우기", "erase"],
+  ["build", "방 짓기", "방 짓기", "room"],
 ];
+const SPEEDS = [1, 2, 4, 0];
 const KINDS = Object.keys(BUILD.sizes) as BuildKind[];
 /** 다른 페이지 안에 들어 있으면 파일 내려받기가 막히므로 단추를 숨긴다. */
 const canDownload = window.self === window.top;
@@ -174,6 +176,10 @@ export function GameScreen() {
     setNote(HINTS[t]);
     view?.setTool(t, k);
   };
+  const pickSpeed = (n: number) => {
+    setSpeed(n);
+    view?.setSpeed(n);
+  };
   const close = () => {
     view?.deselect();
     setSelected(undefined);
@@ -211,32 +217,44 @@ export function GameScreen() {
   const grid = game?.world.grid;
   const explored = grid ? (grid.explored.reduce((a, b) => a + b, 0) / grid.explored.length) * 100 : 0;
 
+  const extras = colony && (
+    <>
+      <Chip icon="crown" label="여왕" value={`${Math.round(colony.queen.health * 100)}%`} quiet={colony.queen.health > 0.995} warn={colony.queen.health < 0.6} />
+      <Chip icon="egg" label="새끼" value={colony.brood.length} />
+      <Chip icon="soil" label="흙" value={colony.soil} />
+      <Chip icon="gem" label="특수 자원" value={colony.stock.special} />
+      <Chip icon="map" label="탐험" value={`${explored.toFixed(1)}%`} wide />
+    </>
+  );
+
   return (
     <main>
-      <div className="stage" ref={host} />
+      <div className={phase.at === "play" ? "stage" : "stage cover"} ref={host} />
       <header>
         {colony && (
           <>
-            <b>{clockText(game.tick)}</b>
-            <span className="ants">
-              개미 {colony.ants.count}/{colony.rooms.housing}
-            </span>
-            <span>여왕 {Math.round(colony.queen.health * 100)}%</span>
-            <span>
-              먹이 {colony.stock.food}/{colony.foodCapacity}
-            </span>
-            <span>새끼 {colony.brood.length}</span>
-            <span>흙 {colony.soil}</span>
-            <span>특수 {colony.stock.special}</span>
-            <span className="explored">탐험 {explored.toFixed(1)}%</span>
-            <span className="end" role="status">
-              {status}
+            <Chip icon={daylight(game.tick) ? "sun" : "moon"} label="시각" value={clockText(game.tick)} strong />
+            <Chip icon="ant" label="개미" value={`${colony.ants.count}/${colony.rooms.housing}`} warn={colony.ants.count >= colony.rooms.housing} />
+            <Chip icon="leaf" label="먹이" value={`${colony.stock.food}/${colony.foodCapacity}`} warn={colony.ants.count > 8 && colony.stock.food < colony.ants.count * 0.15} />
+            <span className="inline">{extras}</span>
+            <span className="end">
+              <span className="sr" role="status">
+                {status}
+              </span>
+              {status.startsWith("저장 실패") && <span className="warn">{status}</span>}
+              <button className="speed" disabled={!view} aria-label="배속 바꾸기" onClick={() => pickSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]!)}>
+                {speed ? `${speed}x` : <Icon name="pause" size={18} />}
+              </button>
+              <button className="round" disabled={!view} aria-label="설정" onClick={() => setSheet("settings")}>
+                <Icon name="gear" size={20} />
+              </button>
             </span>
           </>
         )}
       </header>
 
-      {view && game && <Minimap world={game.world} view={view} version={version} />}
+      {colony && <div className="extras">{extras}</div>}
+      {view && game && <Minimap game={game} view={view} version={version} />}
       {selected && "ant" in selected && <AntPanel ant={selected.ant} onClose={close} />}
       {selected && "room" in selected && <RoomPanel room={selected.room} send={send} onClose={close} />}
 
@@ -252,9 +270,10 @@ export function GameScreen() {
           </div>
         )}
         {tool === "build" && !ghost && (
-          <div className="group" role="group" aria-label="지을 방">
+          <div className="group kinds" role="group" aria-label="지을 방">
             {KINDS.map((k) => (
               <button key={k} aria-pressed={k === kind} onClick={() => pickTool("build", k)}>
+                <Icon name={k} size={18} />
                 {ROOM_NAMES[k]}
               </button>
             ))}
@@ -262,39 +281,34 @@ export function GameScreen() {
         )}
       </div>
 
-      <nav>
-        <div className="group" role="group" aria-label="도구">
-          {TOOLS.map(([t, name]) => (
-            <button key={t} disabled={!view} aria-pressed={t === tool} onClick={() => pickTool(t)}>
-              {name}
-            </button>
-          ))}
-        </div>
-        <div className="group" role="group" aria-label="왕국">
-          <button disabled={!view} onClick={() => setSheet("policy")}>
-            운영{colony && colony.policy !== "balanced" && `: ${POLICIES[colony.policy].name}`}
-          </button>
-          <button disabled={!view} onClick={() => setSheet("settings")}>
-            설정
-          </button>
-        </div>
-        <div className="group" role="group" aria-label="배속">
-          {[0, 1, 2, 4].map((n) => (
+      {game && (
+        <nav>
+          <div className="tabs" role="group" aria-label="도구">
+            {TOOLS.map(([t, name, short, icon]) => (
+              <button key={t} disabled={!view} aria-label={name} aria-pressed={t === tool} onClick={() => pickTool(t)}>
+                <Icon name={icon} />
+                <span>{short}</span>
+              </button>
+            ))}
             <button
-              key={n}
               disabled={!view}
-              aria-pressed={n === speed}
-              aria-label={n ? `${n}배속` : "일시정지"}
-              onClick={() => {
-                setSpeed(n);
-                view?.setSpeed(n);
-              }}
+              aria-label={colony && colony.policy !== "balanced" ? `운영: ${POLICIES[colony.policy].name}` : "운영"}
+              className={colony && colony.policy !== "balanced" ? "marked" : undefined}
+              onClick={() => setSheet("policy")}
             >
-              {n ? `${n}x` : "정지"}
+              <Icon name="rule" />
+              <span>운영</span>
             </button>
-          ))}
-        </div>
-      </nav>
+          </div>
+          <div className="group speeds" role="group" aria-label="배속">
+            {[0, 1, 2, 4].map((n) => (
+              <button key={n} disabled={!view} aria-pressed={n === speed} aria-label={n ? `${n}배속` : "일시정지"} onClick={() => pickSpeed(n)}>
+                {n ? `${n}x` : <Icon name="pause" size={18} />}
+              </button>
+            ))}
+          </div>
+        </nav>
+      )}
 
       {phase.at === "start" && <StartScreen onStart={start} onImport={importFile} />}
       {phase.at === "away" && (
@@ -357,6 +371,22 @@ export function GameScreen() {
         </Sheet>
       )}
     </main>
+  );
+}
+
+/** 해가 떠 있는 시각인지 */
+const daylight = (tick: number) => {
+  const t = (tick / TIME.day + TIME.dawn) % 1;
+  return t > 0.24 && t < 0.79;
+};
+
+function Chip({ icon, label, value, strong, warn, wide, quiet }: { icon: IconName; label: string; value: string | number; strong?: boolean; warn?: boolean; wide?: boolean; quiet?: boolean }) {
+  return (
+    <span className={`chip ${strong ? "strong" : ""} ${warn ? "alert" : ""} ${wide ? "wide" : ""} ${quiet ? "quiet" : ""}`} title={label} data-chip={label}>
+      <Icon name={icon} size={16} />
+      <span className="sr">{label} </span>
+      {value}
+    </span>
   );
 }
 

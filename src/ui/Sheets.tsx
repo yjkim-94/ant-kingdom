@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { type ReactNode, useRef, useState } from "react";
 import { POLICIES, type PolicyId } from "../config/policy";
 import { SPECIES } from "../config/species";
@@ -7,15 +8,18 @@ import type { Colony } from "../sim/colony";
 /** 화면 가운데에 여는 창 */
 export function Sheet({ title, onClose, children }: { title: string; onClose?: () => void; children: ReactNode }) {
   return (
-    <section className="report" role="dialog" aria-label={title}>
-      <h1>{title}</h1>
+    <>
+      <div className="scrim" onClick={onClose} />
+      <section className="report" role="dialog" aria-label={title}>
+        <h1>{title}</h1>
       {onClose && (
         <button className="close" aria-label="닫기" onClick={onClose}>
-          ×
+          <Icon name="close" size={18} />
         </button>
       )}
       {children}
-    </section>
+      </section>
+    </>
   );
 }
 

@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { BUILD, type BuildKind } from "../config/build";
 import { ROOM_NAMES } from "../config/names";
 import type { RoomInfo } from "../sim/colony";
@@ -21,10 +22,10 @@ export function RoomPanel({ room, send, onClose }: { room: RoomInfo; send: (c: C
   return (
     <aside className="panel" aria-label="방 상세정보">
       <h2>
-        {ROOM_NAMES[room.kind]} {room.level}단계
+        <Icon name={room.kind === "queen" ? "crown" : room.kind} size={20} /> {ROOM_NAMES[room.kind]} {room.level}단계
       </h2>
       <button className="close" aria-label="닫기" onClick={onClose}>
-        ×
+        <Icon name="close" size={18} />
       </button>
       <p>{ABOUT[room.kind]}</p>
       <dl>

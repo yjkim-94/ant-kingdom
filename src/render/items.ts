@@ -1,6 +1,7 @@
 import { Container, Sprite, Texture } from "pixi.js";
 import { Stage } from "../sim/brood";
 import type { Colony } from "../sim/colony";
+import { floorUnder } from "./field";
 import { Rng } from "../sim/core/rng";
 
 const PX = 56; // 그림 한 장의 크기
@@ -32,7 +33,7 @@ function oval(c: CanvasRenderingContext2D, rx: number, ry: number, fill: string,
 }
 const TEXTURES = () => ({
   seeds: SEEDS.map((color) => bake((c) => oval(c, 20, 14, color, "#4a2612"))),
-  waste: ["#4b3a2c", "#66503a"].map((color) => bake((c) => oval(c, 17, 9, color, "#2a1b10"))),
+  waste: ["#8a7a5c", "#5e6b4a", "#b9ae93"].map((color) => bake((c) => oval(c, 17, 9, color, "#2a1b10"))),
   egg: bake((c) => oval(c, 17, 12, "#f8f2e1", "#a8976f")),
   larva: bake((c) => {
     c.lineCap = "round";
@@ -96,10 +97,10 @@ export class ItemsView {
       n++;
       s.visible = true;
       s.texture = b.stage === Stage.Egg ? this.tex.egg : b.stage === Stage.Larva ? this.tex.larva : this.tex.pupa;
-      const size = b.stage === Stage.Egg ? 0.75 : b.stage === Stage.Larva ? 0.8 + 0.4 * (b.age / 700) : 1.3;
+      const size = b.stage === Stage.Egg ? 0.95 : b.stage === Stage.Larva ? 1 + 0.45 * (b.age / 700) : 1.5;
       s.setSize(size, size);
       // 같은 칸에 놓인 것이 겹쳐 하나로 보이지 않게 조금씩 비킨다.
-      s.position.set(b.x + ((b.id * 0.618) % 1) * 1.1 - 0.55, Math.floor(b.y) + 0.72 - ((b.id * 0.38) % 1) * 0.45);
+      s.position.set(b.x + ((b.id * 0.618) % 1) * 1.1 - 0.55, floorUnder(this.colony.world.grid, b) - 0.14 - ((b.id * 0.38) % 1) * 0.4);
       s.rotation = ((b.id * 0.27) % 1) * 0.8 - 0.4;
     }
     for (let k = n; k < this.pool.length; k++) this.pool[k]!.visible = false;
@@ -111,9 +112,9 @@ export class ItemsView {
     this.heaps.removeChildren().forEach((c) => c.destroy());
     const of = (kind: "storage" | "waste") => rooms.done.filter((c) => c.kind === kind);
     const stores = of("storage");
-    const start = { x: world.start.x - 1, y: world.start.y + 2, w: 4, h: 1.6 };
+    const start = { x: world.start.x - 1, y: floorUnder(world.grid, world.start) - 0.95, w: 4, h: 1.6 };
     this.food = (stores.length ? stores : [start]).map((r) => this.heap(r, this.tex.seeds, 0.74));
-    this.waste = of("waste").map((r) => this.heap(r, this.tex.waste, 0.55));
+    this.waste = of("waste").map((r) => this.heap(r, this.tex.waste, 0.8));
   }
 
   private heap(room: { x: number; y: number; w: number; h: number }, textures: Texture[], size: number): Heap {

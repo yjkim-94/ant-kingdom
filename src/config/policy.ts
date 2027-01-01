@@ -18,6 +18,8 @@ export interface Policy {
   packing: number;
   /** 먹이터 한 곳에 더 보내는 수 */
   foragers: number;
+  /** 파는 속도에 곱하는 값 */
+  digging: number;
   /** 한곳에서 함께 팔 수 있는 수에 더하는 값 */
   crew: number;
   /** 굴 안에서 주변 땅을 살피는 개미의 수 */
@@ -36,6 +38,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
     density: 1,
     packing: 1,
     foragers: 0,
+    digging: 1,
     crew: 0,
     scouts: 0,
   },
@@ -49,6 +52,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
     density: 0.9,
     packing: 1.3,
     foragers: 4,
+    digging: 1,
     crew: -1,
     scouts: 0,
   },
@@ -62,12 +66,13 @@ export const POLICIES: Record<PolicyId, Policy> = {
     density: 1.3,
     packing: 1,
     foragers: 0,
+    digging: 1,
     crew: 0,
     scouts: 0,
   },
   build: {
     name: "건설 우선",
-    about: "여럿이 함께 파고 다음 방을 일찍 시작합니다",
+    about: "여럿이 함께 빠르게 파고 다음 방을 일찍 시작합니다",
     weight: { dig: 1.9, haul: 1.1, forage: 0.75 },
     laying: 1.1,
     reserve: 0.7,
@@ -75,6 +80,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
     density: 0.9,
     packing: 1,
     foragers: 0,
+    digging: 1.6,
     crew: 3,
     scouts: 0,
   },
@@ -88,6 +94,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
     density: 1,
     packing: 1,
     foragers: 0,
+    digging: 1,
     crew: 0,
     scouts: 4,
   },
