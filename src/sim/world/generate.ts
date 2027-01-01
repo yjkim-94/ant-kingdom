@@ -1,3 +1,4 @@
+import { SPECIES } from "../../config/species";
 import { WORLD } from "../../config/world";
 import { valueNoise } from "../core/noise";
 import { Rng } from "../core/rng";
@@ -20,7 +21,7 @@ function build(seed: number, rng: Rng): World {
   const grid = new Grid(W, H, S);
   const { terrain } = grid;
   const start = { x: Math.round(rng.range(W * 0.4, W * 0.6)), y: S + Math.round(rng.range(6, 9)) };
-  const world: World = { seed, grid, start, rocks: [], waters: [], roots: [], deposits: [] };
+  const world: World = { seed, species: SPECIES[0]!.id, grid, start, rocks: [], waters: [], roots: [], deposits: [] };
 
   // 1. 진행에 꼭 필요한 곳을 먼저 비워 둔다: 시작 방 주변, 지표로 가는 길, 첫 자원으로 가는 길
   const reserved = new Uint8Array(W * H);

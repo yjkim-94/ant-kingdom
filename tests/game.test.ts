@@ -44,7 +44,7 @@ describe("저장", () => {
     const resumed = fromSave(structuredClone(toSave(first, 0)));
     run(resumed, 14000 - at, () => order(resumed));
     expect(toSave(resumed, 0)).toEqual(toSave(straight, 0));
-    expect(straight.colony.rooms.built).toBeGreaterThan(0);
+    expect(straight.colony.rooms.done.length).toBeGreaterThan(0);
   }, 20_000);
 
   it("저장본은 이후의 게임 진행에 영향을 받지 않는다", () => {
@@ -69,7 +69,7 @@ describe("저장", () => {
     const before = Game.create(3);
     run(before, 4000);
     const save = toSave(before, 0);
-    const { queen, brood, nextBroodId, plan, built, ordered, ...colony } = save.colony!;
+    const { queen, brood, nextBroodId, rooms, policy, ...colony } = save.colony!;
     const { amount, age, life, hunger, size, ...ants } = colony.ants;
     // 버전 2의 개미는 한 번에 한 칸만 날랐고 새끼를 나르지 않았다.
     const load = ants.load.map((k) => (k === 4 || k === 5 ? 0 : k));
@@ -78,8 +78,27 @@ describe("저장", () => {
     expect(g.colony.stock.food).toBe(before.colony.stock.food);
     run(g, 6000);
     expect(g.colony.stats.starved).toBe(0);
-    expect(g.colony.rooms.plan.chambers.length).toBeGreaterThan(8);
+    expect(g.colony.rooms.all.length).toBeGreaterThan(8);
     expect(g.colony.ants.count).toBeGreaterThan(before.colony.ants.count - 3);
+  });
+
+  it("버전 3의 왕국은 지은 방과 공사를 그대로 이어받는다", () => {
+    const before = Game.create(3);
+    run(before, 9000);
+    const save = toSave(before, 0);
+    const { rooms, policy, stats, ...rest } = save.colony!;
+    const { spentSoil, spentSpecial, ...oldStats } = stats;
+    const list = rooms!.list;
+    const plan = { entrance: rooms!.entrance, chambers: list, links: [] };
+    const count = (...states: string[]) => list.filter((r) => states.includes(r.state)).length;
+    const colony = { ...rest, stats: oldStats, plan, built: count("done"), ordered: count("done", "digging") };
+    const { species, ...world } = save.world;
+    const g = fromSave(structuredClone({ ...save, version: 3, world, colony }));
+    expect(g.world.species).toBe("brown");
+    expect(g.colony.rooms.all.map((r) => r.state)).toEqual(list.map((r) => r.state));
+    run(g, 6000);
+    expect(violations(g.colony)).toEqual([]);
+    expect(g.colony.rooms.done.length).toBeGreaterThan(count("done"));
   });
 
   it("모르는 형식, 미래 버전, 손상된 파일은 거절한다", () => {

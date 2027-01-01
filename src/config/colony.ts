@@ -28,6 +28,8 @@ export const COLONY = {
   trail: { deposit: 1, halfLifeTicks: 1200, max: 20 },
   food: { sources: 7, min: 30, max: 90, regrowTicks: 50, spacing: 9 },
   sight: 6,
+  /** 굴 안에서 살필 때 밝히는 거리 */
+  scoutSight: 8,
 } as const;
 
 export const MOVE = {

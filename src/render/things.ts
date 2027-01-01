@@ -29,6 +29,10 @@ export class ThingsView {
       if (on === Mark.Player) this.marks.roundRect((i % w) + 0.1, Math.floor(i / w) + 0.1, 0.8, 0.8, 0.2);
     });
     this.marks.fill({ color: 0xffd27a, alpha: 0.3 }).stroke({ color: 0xffe2a8, width: 0.07, alpha: 0.5 });
+    this.colony.marks.forEach((on, i) => {
+      if (on === Mark.Build) this.marks.rect(i % w, Math.floor(i / w), 1, 1);
+    });
+    this.marks.fill({ color: 0xffd27a, alpha: 0.26 });
     // 군체가 스스로 파려는 곳은 은은한 점으로만 보인다.
     this.colony.marks.forEach((on, i) => {
       if (on === Mark.Own) this.marks.circle((i % w) + 0.5, Math.floor(i / w) + 0.5, 0.14);

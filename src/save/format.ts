@@ -1,12 +1,15 @@
 import { Rng } from "../sim/core/rng";
 import { LIFE } from "../config/life";
 import { Job } from "../sim/ants/ants";
+import { SPECIES } from "../config/species";
 import type { ColonyData } from "../sim/colony";
 import { Game } from "../sim/game";
+import { roomsFromPlan } from "../sim/rooms";
 import { Grid } from "../sim/world/grid";
+import type { NestPlan } from "../sim/world/nest";
 import type { Features } from "../sim/world/world";
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 const LAYERS = ["terrain", "dug", "explored", "hardness", "moisture", "resource"] as const;
 type Layer = (typeof LAYERS)[number];
 
@@ -14,13 +17,14 @@ type Layer = (typeof LAYERS)[number];
  * 시드만이 아니라 생성된 지형 전체를 담는다.
  * 나중에 생성 규칙이 바뀌어도 기존 왕국의 땅이 달라지지 않는다.
  */
-export interface SaveV3 {
-  version: 3;
+export interface SaveV4 {
+  version: 4;
   savedAt: number;
   tick: number;
   rng: number;
   world: Features & {
     seed: number;
+    species: string;
     width: number;
     height: number;
     surfaceY: number;
@@ -37,12 +41,12 @@ const MIGRATIONS: Record<number, (old: unknown) => unknown> = {
   1: (old) => ({ ...(old as object), version: 2, colony: null }),
   // 버전 2의 일꾼은 먹지도 늙지도 않았고, 여왕과 새끼가 없었다.
   2: (old) => {
-    const save = old as { colony: OldColony | null; world: SaveV3["world"] };
+    const save = old as { colony: OldColony | null; world: SaveV4["world"] };
     if (!save.colony) return { ...save, version: 3 };
     const { entrance: _, ...c } = save.colony;
     const n = c.ants.count;
     const { start } = save.world;
-    const colony: ColonyData = {
+    const colony: ColonyV3 = {
       ...c,
       ants: {
         ...c.ants,
@@ -72,19 +76,39 @@ const MIGRATIONS: Record<number, (old: unknown) => unknown> = {
       }
     return { ...save, version: 3, colony };
   },
+  // 버전 3은 방을 정해진 순서로만 지었고, 정책과 종족이 없었다.
+  3: (old) => {
+    const save = old as { colony: ColonyV3 | null; world: object };
+    const world = { ...save.world, species: SPECIES[0]!.id };
+    if (!save.colony) return { ...save, version: 4, world };
+    const { plan, built, ordered, stats, ...rest } = save.colony;
+    const colony: ColonyData = {
+      ...rest,
+      rooms: plan && roomsFromPlan(plan, built, ordered),
+      policy: "balanced",
+      stats: { ...stats, spentSoil: 0, spentSpecial: 0 },
+    };
+    return { ...save, version: 4, world, colony };
+  },
 };
-type OldColony = Omit<ColonyData, "queen" | "brood" | "nextBroodId" | "plan" | "built" | "ordered"> & { entrance: number[] };
+type ColonyV3 = Omit<ColonyData, "rooms" | "policy" | "stats"> & {
+  plan: NestPlan | null;
+  built: number;
+  ordered: number;
+  stats: Omit<ColonyData["stats"], "spentSoil" | "spentSpecial">;
+};
+type OldColony = Omit<ColonyV3, "queen" | "brood" | "nextBroodId" | "plan" | "built" | "ordered"> & { entrance: number[] };
 
-export function toSave(game: Game, savedAt: number): SaveV3 {
-  const { grid, seed, start, rocks, waters, roots, deposits } = game.world;
-  const layers = Object.fromEntries(LAYERS.map((k) => [k, grid[k]])) as SaveV3["world"]["layers"];
+export function toSave(game: Game, savedAt: number): SaveV4 {
+  const { grid, seed, species, start, rocks, waters, roots, deposits } = game.world;
+  const layers = Object.fromEntries(LAYERS.map((k) => [k, grid[k]])) as SaveV4["world"]["layers"];
   const { width, height, surfaceY } = grid;
   return structuredClone({
     version: SAVE_VERSION,
     savedAt,
     tick: game.tick,
     rng: game.rng.state,
-    world: { seed, start, rocks, waters, roots, deposits, width, height, surfaceY, layers },
+    world: { seed, species, start, rocks, waters, roots, deposits, width, height, surfaceY, layers },
     colony: game.colony.save(),
   });
 }
@@ -98,13 +122,13 @@ export function fromSave(raw: unknown, migrations = MIGRATIONS): Game {
     if (!up) throw new Error(`버전 ${data.version} 저장 파일은 불러올 수 없습니다.`);
     data = up(data) as { version: number };
   }
-  const { world: w, rng, tick, colony } = data as SaveV3;
+  const { world: w, rng, tick, colony } = data as SaveV4;
   if (!w?.layers || !w.start) throw new Error("저장 파일이 손상되었습니다.");
   const grid = new Grid(w.width, w.height, w.surfaceY);
   for (const k of LAYERS) {
     if (w.layers[k]?.length !== grid[k].length) throw new Error("저장 파일이 손상되었습니다.");
     grid[k].set(w.layers[k]);
   }
-  const { seed, start, rocks, waters, roots, deposits } = structuredClone(w);
-  return new Game({ seed, start, rocks, waters, roots, deposits, grid }, new Rng(rng), tick, colony ?? undefined);
+  const { seed, species, start, rocks, waters, roots, deposits } = structuredClone(w);
+  return new Game({ seed, species, start, rocks, waters, roots, deposits, grid }, new Rng(rng), tick, colony ?? undefined);
 }

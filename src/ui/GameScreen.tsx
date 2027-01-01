@@ -1,100 +1,131 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { GameView, type Tool } from "../app/gameView";
+import { GameView, type Ghost, type Selected, type Tool } from "../app/gameView";
+import { BUILD, type BuildKind, TIME } from "../config/build";
+import { ROOM_NAMES } from "../config/names";
+import { POLICIES } from "../config/policy";
+import { SPECIES } from "../config/species";
+import { decodeSave, encodeSave } from "../save/file";
 import { fromSave, toSave } from "../save/format";
-import { readSave, writeSave } from "../save/store";
-import type { ChamberKind } from "../config/nest";
-import { Game, type GameEvent, type Refusal } from "../sim/game";
-import type { AntInfo } from "../sim/colony";
+import { loadGame } from "../save/load";
+import { catchUp, offlineTicks, type Report } from "../save/offline";
+import { clearSaves, writeSave } from "../save/store";
+import { type Command, Game } from "../sim/game";
 import { AntPanel } from "./AntPanel";
 import { Minimap } from "./Minimap";
+import { RoomPanel } from "./RoomPanel";
+import { ImportButton, PolicySheet, Sheet, StartScreen } from "./Sheets";
+import { clockText, errorText, PROBLEMS, tell } from "./words";
 
-const REFUSED: Record<Refusal, string> = {
-  unexplored: "아직 탐험하지 않은 곳입니다",
-  rock: "암석은 팔 수 없습니다",
-  root: "뿌리에 막혀 있습니다",
-  water: "지하수가 고인 곳입니다",
-  edge: "지도의 끝입니다",
-};
-const ROOMS: Record<ChamberKind, string> = {
-  queen: "여왕방",
-  nursery: "육아실",
-  storage: "식량 저장실",
-  rest: "휴게실",
-  waste: "폐기물방",
-};
 const SAVE_EVERY = 5000;
-const TOOLS: [Tool, string, string][] = [
-  ["look", "보기", "개미를 누르면 하는 일을 볼 수 있습니다"],
-  ["dig", "굴 파기", "파낼 곳을 누르거나 끌어 칠하세요. 이동은 두 손가락"],
-  ["erase", "지우기", "표시한 곳을 문질러 지우세요. 이동은 두 손가락"],
+const HINTS: Record<Tool, string> = {
+  look: "개미나 방을 누르면 자세히 볼 수 있습니다",
+  dig: "파낼 곳을 누르거나 끌어 칠하세요. 이동은 두 손가락",
+  erase: "표시한 곳을 문질러 지우세요. 이동은 두 손가락",
+  build: "방을 지을 곳을 누르세요",
+};
+const TOOLS: [Tool, string][] = [
+  ["look", "보기"],
+  ["dig", "굴 파기"],
+  ["erase", "지우기"],
+  ["build", "방 짓기"],
 ];
-/** 알릴 만한 일의 문구. 없으면 undefined */
-function tell(e: GameEvent): string | undefined {
-  switch (e.type) {
-    case "refused":
-      return REFUSED[e.reason];
-    case "dug":
-      return e.found ? "묻혀 있던 자원을 찾았습니다" : undefined;
-    case "built":
-      return `${ROOMS[e.kind]}을 완성했습니다`;
-    case "hatched":
-      return e.first ? "첫 일꾼이 태어났습니다. 곧 지표로 나갈 입구를 뚫습니다" : undefined;
-    case "died":
-      return e.starved ? "먹이가 모자라 일꾼이 굶어 죽었습니다" : undefined;
-    default:
-      return undefined;
-  }
-}
+const KINDS = Object.keys(BUILD.sizes) as BuildKind[];
+/** 다른 페이지 안에 들어 있으면 파일 내려받기가 막히므로 단추를 숨긴다. */
+const canDownload = window.self === window.top;
 const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]!;
-const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+type Phase =
+  | { at: "loading" }
+  | { at: "start" }
+  | { at: "away"; share: number }
+  | { at: "play" }
+  /** 저장본을 읽지 못했다. 덮어쓰지 않도록 게임을 시작하지 않는다. */
+  | { at: "broken"; reason: string };
 
 export function GameScreen() {
   const host = useRef<HTMLDivElement>(null);
+  const [phase, setPhase] = useState<Phase>({ at: "loading" });
   const [game, setGame] = useState<Game>();
   const [view, setView] = useState<GameView>();
   /** 밝혀지거나 파인 땅이 바뀐 횟수 */
   const [version, setVersion] = useState(0);
-  /** 자원 등 군체의 상태가 바뀐 횟수. HUD를 다시 그리게 한다. */
-  const [, setRevision] = useState(0);
-  const [note, setNote] = useState("여왕이 첫 알을 낳습니다. 잠시 지켜보세요");
+  /** 0.25초마다 올려 상태 표시를 다시 그린다. */
+  const [, setBeat] = useState(0);
+  const [note, setNote] = useState("");
   const [status, setStatus] = useState("");
   const [tool, setTool] = useState<Tool>("look");
+  const [kind, setKind] = useState<BuildKind>("storage");
   const [speed, setSpeed] = useState(1);
-  const [ant, setAnt] = useState<AntInfo>();
-  const [asking, setAsking] = useState(false);
-  /** 불러오기에 실패했을 때 기존 저장본을 덮어쓰지 않도록 막는다. */
-  const [locked, setLocked] = useState("");
+  const [selected, setSelected] = useState<Selected>();
+  const [ghost, setGhost] = useState<Ghost>();
+  const [sheet, setSheet] = useState<"policy" | "settings" | "restart">();
+  const [report, setReport] = useState<Report>();
+  const skip = useRef(false);
+
+  const begin = useCallback((g: Game, words: string) => {
+    setGame(g);
+    setNote(words);
+    setSheet(undefined);
+    setPhase({ at: "play" });
+  }, []);
+  /** 자리를 비운 만큼 따라잡은 뒤 시작한다. */
+  const resume = useCallback(
+    async (g: Game, awayMs: number, words: string) => {
+      const ticks = offlineTicks(awayMs);
+      if (ticks > 0) {
+        skip.current = false;
+        setGame(undefined);
+        setPhase({ at: "away", share: 0 });
+        setReport(await catchUp(g, ticks, (share) => setPhase({ at: "away", share }), () => skip.current));
+      }
+      begin(g, words);
+    },
+    [begin],
+  );
 
   useEffect(() => {
     let alive = true;
-    readSave()
-      .then((raw) => {
+    loadGame().then(
+      (found) => {
         if (!alive) return;
-        setGame(raw === undefined ? Game.create(newSeed()) : fromSave(raw));
-        if (raw !== undefined) {
-          setStatus("이어서 하기");
-          setNote("");
-        }
-      })
-      .catch((e) => {
-        if (!alive) return;
-        setLocked(text(e));
-        setGame(Game.create(newSeed()));
-      });
+        if (!found) return setPhase({ at: "start" });
+        void resume(found.game, Date.now() - found.savedAt, found.recovered ? "최신 저장본을 읽지 못해 조금 전 저장본으로 이어 합니다" : "");
+      },
+      (e) => alive && setPhase({ at: "broken", reason: errorText(e) }),
+    );
     return () => {
       alive = false;
     };
-  }, []);
+  }, [resume]);
 
   const save = useCallback(async () => {
-    if (!game || locked) return;
+    if (!game) return;
     try {
       await writeSave(toSave(game, Date.now()));
       setStatus("저장됨");
     } catch (e) {
-      setStatus(`저장 실패: ${text(e)}`);
+      setStatus(`저장 실패: ${errorText(e)}`);
     }
-  }, [game, locked]);
+  }, [game]);
+  // 군체는 쉬지 않고 바뀌므로 일정한 간격으로 저장한다.
+  useEffect(() => {
+    void save();
+    const timer = setInterval(save, SAVE_EVERY);
+    return () => clearInterval(timer);
+  }, [save]);
+  // 화면을 벗어날 때 저장하고, 오래 비웠다 돌아오면 그동안을 따라잡는다.
+  useEffect(() => {
+    if (!game) return;
+    let left = 0;
+    const onChange = () => {
+      if (document.hidden) {
+        left = Date.now();
+        void save();
+      } else if (left && offlineTicks(Date.now() - left) > 0) void resume(game, Date.now() - left, "");
+    };
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, [game, save, resume]);
 
   useEffect(() => {
     if (!game) return;
@@ -109,93 +140,143 @@ export function GameScreen() {
           if (words) setNote(words);
           if (e.type === "dug" || e.type === "revealed") setVersion((n) => n + 1);
         };
-        v.onUpdate = (info) => {
-          setAnt(info);
-          setRevision(game.colony.revision);
+        v.onUpdate = (what, plan) => {
+          setSelected(what);
+          setGhost(plan);
+          setBeat((n) => n + 1);
         };
         setView(v);
       },
-      (e) => setNote(`화면을 시작하지 못했습니다: ${text(e)}`),
+      (e) => setNote(`화면을 시작하지 못했습니다: ${errorText(e)}`),
     );
     return () => {
       alive = false;
       live?.destroy();
       setView(undefined);
-      setAnt(undefined);
+      setSelected(undefined);
+      setGhost(undefined);
       setTool("look");
       setSpeed(1);
     };
   }, [game]);
 
-  // 군체는 쉬지 않고 바뀌므로 일정한 간격으로, 그리고 화면을 벗어날 때 저장한다.
+  // 안내는 읽을 만큼만 보여 준다. 짓는 동안의 안내는 남겨 둔다.
   useEffect(() => {
-    void save();
-    const timer = setInterval(save, SAVE_EVERY);
-    return () => clearInterval(timer);
-  }, [save]);
-  useEffect(() => {
-    const onHide = () => document.hidden && void save();
-    document.addEventListener("visibilitychange", onHide);
-    return () => document.removeEventListener("visibilitychange", onHide);
-  }, [save]);
+    if (!note || tool === "build") return;
+    const timer = setTimeout(() => setNote(""), 7000);
+    return () => clearTimeout(timer);
+  }, [note, tool]);
+
+  const send = (c: Command) => game?.send(c);
+  const pickTool = (t: Tool, k = kind) => {
+    setTool(t);
+    setKind(k);
+    setNote(HINTS[t]);
+    view?.setTool(t, k);
+  };
+  const close = () => {
+    view?.deselect();
+    setSelected(undefined);
+  };
+  const start = async (species: string) => {
+    void navigator.storage?.persist?.(); // 브라우저가 저장본을 함부로 지우지 않게 부탁한다
+    await clearSaves().catch(() => {});
+    setReport(undefined);
+    begin(Game.create(newSeed(), species), "여왕이 첫 알을 낳습니다. 잠시 지켜보세요");
+  };
+  const restart = () => {
+    setSheet(undefined);
+    setGame(undefined);
+    setStatus("");
+    setPhase({ at: "start" });
+  };
+  const importFile = async (file: File) => {
+    try {
+      const g = fromSave(decodeSave(await file.text()));
+      setReport(undefined);
+      begin(g, "저장 파일의 왕국을 불러왔습니다");
+    } catch (e) {
+      setNote(errorText(e));
+      setSheet(undefined);
+    }
+  };
+  const exportFile = () => {
+    const url = URL.createObjectURL(new Blob([encodeSave(toSave(game!, Date.now()))], { type: "application/json" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: `개미왕국-${clockText(game!.tick).split(" ")[0]}.json` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
 
   const colony = game?.colony;
   const grid = game?.world.grid;
   const explored = grid ? (grid.explored.reduce((a, b) => a + b, 0) / grid.explored.length) * 100 : 0;
-  const restart = () => {
-    setAsking(false);
-    setLocked("");
-    setStatus("");
-    setNote("새 땅입니다. 여왕이 첫 알을 낳습니다");
-    setGame(Game.create(newSeed()));
-  };
 
   return (
     <main>
       <div className="stage" ref={host} />
       <header>
-        <b>
-          개미 {colony?.ants.count ?? "–"}/{colony?.rooms.housing ?? "–"}
-        </b>
-        <span>여왕 {colony ? Math.round(colony.queen.health * 100) : "–"}%</span>
-        <span>
-          먹이 {colony?.stock.food ?? "–"}/{colony?.rooms.storage ?? "–"}
-        </span>
-        <span>새끼 {colony?.brood.length ?? "–"}</span>
-        <span>흙 {colony?.soil ?? "–"}</span>
-        {!!colony?.stock.special && <span>특수 자원 {colony.stock.special}</span>}
-        <span className="explored">탐험 {explored.toFixed(1)}%</span>
-        <span role="status">{locked ? "저장 꺼짐" : status}</span>
-        <button className="end" onClick={() => setAsking(true)}>
-          새 땅
-        </button>
+        {colony && (
+          <>
+            <b>{clockText(game.tick)}</b>
+            <span className="ants">
+              개미 {colony.ants.count}/{colony.rooms.housing}
+            </span>
+            <span>여왕 {Math.round(colony.queen.health * 100)}%</span>
+            <span>
+              먹이 {colony.stock.food}/{colony.foodCapacity}
+            </span>
+            <span>새끼 {colony.brood.length}</span>
+            <span>흙 {colony.soil}</span>
+            <span>특수 {colony.stock.special}</span>
+            <span className="explored">탐험 {explored.toFixed(1)}%</span>
+            <span className="end" role="status">
+              {status}
+            </span>
+          </>
+        )}
       </header>
+
       {view && game && <Minimap world={game.world} view={view} version={version} />}
-      {ant && (
-        <AntPanel
-          ant={ant}
-          onClose={() => {
-            view?.deselect();
-            setAnt(undefined);
-          }}
-        />
-      )}
+      {selected && "ant" in selected && <AntPanel ant={selected.ant} onClose={close} />}
+      {selected && "room" in selected && <RoomPanel room={selected.room} send={send} onClose={close} />}
+
+      <div className="bottom">
+        {note && !ghost && <p className="hint">{note}</p>}
+        {tool === "build" && ghost && (
+          <div className="bar">
+            <span>{ghost.problem ? PROBLEMS[ghost.problem] : `${ROOM_NAMES[ghost.kind]} · 흙 ${ghost.cost.soil}`}</span>
+            <button className="go" disabled={ghost.problem !== undefined} onClick={() => view?.confirmBuild()}>
+              여기에 짓기
+            </button>
+            <button onClick={() => view?.clearSpot()}>취소</button>
+          </div>
+        )}
+        {tool === "build" && !ghost && (
+          <div className="group" role="group" aria-label="지을 방">
+            {KINDS.map((k) => (
+              <button key={k} aria-pressed={k === kind} onClick={() => pickTool("build", k)}>
+                {ROOM_NAMES[k]}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
       <nav>
         <div className="group" role="group" aria-label="도구">
-          {TOOLS.map(([t, name, hint]) => (
-            <button
-              key={t}
-              disabled={!view}
-              aria-pressed={t === tool}
-              onClick={() => {
-                setTool(t);
-                view?.setTool(t);
-                setNote(hint);
-              }}
-            >
+          {TOOLS.map(([t, name]) => (
+            <button key={t} disabled={!view} aria-pressed={t === tool} onClick={() => pickTool(t)}>
               {name}
             </button>
           ))}
+        </div>
+        <div className="group" role="group" aria-label="왕국">
+          <button disabled={!view} onClick={() => setSheet("policy")}>
+            운영{colony && colony.policy !== "balanced" && `: ${POLICIES[colony.policy].name}`}
+          </button>
+          <button disabled={!view} onClick={() => setSheet("settings")}>
+            설정
+          </button>
         </div>
         <div className="group" role="group" aria-label="배속">
           {[0, 1, 2, 4].map((n) => (
@@ -214,27 +295,69 @@ export function GameScreen() {
           ))}
         </div>
       </nav>
-      {note && !asking && <p className="hint low">{note}</p>}
-      {(asking || locked) && (
-        <section className="report" role="alertdialog" aria-label="새 땅">
-          <h1>{locked ? "저장한 왕국을 불러오지 못했습니다" : "새 땅에서 시작할까요?"}</h1>
+
+      {phase.at === "start" && <StartScreen onStart={start} onImport={importFile} />}
+      {phase.at === "away" && (
+        <Sheet title="자리를 비운 동안의 왕국을 따라잡는 중">
+          <progress value={phase.share} aria-label="진행률" />
+          <p>비운 시간의 {TIME.offline.rate * 100}%만큼 왕국의 시간이 흐릅니다.</p>
+          <button
+            onClick={() => {
+              skip.current = true;
+            }}
+          >
+            여기까지만 하고 시작
+          </button>
+        </Sheet>
+      )}
+      {phase.at === "broken" && (
+        <Sheet title="저장한 왕국을 불러오지 못했습니다">
+          <p>{phase.reason} 저장본은 그대로 두었습니다. 새로 시작하면 지워집니다.</p>
+          <div className="row">
+            <button onClick={() => location.reload()}>다시 불러오기</button>
+            <button onClick={restart}>새로 시작</button>
+          </div>
+        </Sheet>
+      )}
+      {phase.at === "play" && report && (
+        <Sheet title="자리를 비운 동안" onClose={() => setReport(undefined)}>
+          <p>왕국의 시간으로 {Math.round(report.minutes)}분이 흘렀습니다.</p>
+          <ul>
+            <li>개미 {signed(report.ants)}마리</li>
+            <li>먹이 {signed(report.food)}</li>
+            {report.rooms > 0 && <li>새로 완성한 방 {report.rooms}개</li>}
+          </ul>
+          <button className="go" onClick={() => setReport(undefined)}>
+            확인
+          </button>
+        </Sheet>
+      )}
+      {sheet === "policy" && colony && <PolicySheet colony={colony} onPick={(policy) => send({ type: "policy", policy })} onClose={() => setSheet(undefined)} />}
+      {sheet === "settings" && game && (
+        <Sheet title="설정" onClose={() => setSheet(undefined)}>
           <p>
-            {locked
-              ? `${locked} 기존 저장본은 그대로 두었습니다. 새 땅에서 시작하면 지워집니다.`
-              : `지금 땅(번호 ${game?.world.seed})과 군체는 지워지고 되돌릴 수 없습니다.`}
+            종족 {SPECIES.find((s) => s.id === game.world.species)?.name ?? "알 수 없음"} · 땅 번호 {game.world.seed}
           </p>
           <div className="row">
-            <button className="go" onClick={restart}>
-              새 땅에서 시작
-            </button>
-            {locked ? (
-              <button onClick={() => location.reload()}>다시 불러오기</button>
-            ) : (
-              <button onClick={() => setAsking(false)}>취소</button>
-            )}
+            {canDownload && <button onClick={exportFile}>저장 파일 내보내기</button>}
+            <ImportButton onImport={importFile} />
+            <button onClick={() => setSheet("restart")}>새 왕국</button>
           </div>
-        </section>
+        </Sheet>
+      )}
+      {sheet === "restart" && (
+        <Sheet title="새 왕국을 시작할까요?" onClose={() => setSheet(undefined)}>
+          <p>지금 왕국은 지워지고 되돌릴 수 없습니다.</p>
+          <div className="row">
+            <button className="go" onClick={restart}>
+              새로 시작
+            </button>
+            <button onClick={() => setSheet(undefined)}>취소</button>
+          </div>
+        </Sheet>
       )}
     </main>
   );
 }
+
+const signed = (n: number) => (n > 0 ? `+${n}` : String(n));

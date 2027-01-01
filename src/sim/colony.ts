@@ -1,7 +1,8 @@
 import { COLONY } from "../config/colony";
 import { LIFE } from "../config/life";
-import type { ChamberKind } from "../config/nest";
-import { GROWTH } from "../config/nest";
+import { BUILD, type BuildKind } from "../config/build";
+import { type ChamberKind, GROWTH } from "../config/nest";
+import { POLICIES, type PolicyId } from "../config/policy";
 import { WORLD } from "../config/world";
 import { Ants, type AntsSave, type AntState, Job, Load, type LoadKind } from "./ants/ants";
 import { Mover } from "./ants/mover";
@@ -9,10 +10,10 @@ import { type Brood, growBrood, isHungry } from "./brood";
 import type { Rng } from "./core/rng";
 import { UNREACHABLE } from "./path/distanceField";
 import { Navigator } from "./path/navigator";
-import { Rooms } from "./rooms";
+import { type Room, Rooms, type RoomsData, roomsFromPlan } from "./rooms";
 import { type Task, TaskManager, type TaskType, type Wanted } from "./tasks/taskManager";
 import { createFood, type FoodSource } from "./world/food";
-import { type NestPlan, planNest } from "./world/nest";
+import { designRoom, type NestPlan, planNest } from "./world/nest";
 import type { World } from "./world/world";
 
 /** 바닥에 놓인 짐. 나르던 개미가 일을 그만두면 생기고, 다른 개미가 이어 나른다. */
@@ -44,10 +45,19 @@ export type ColonyEvent =
   | ({ type: "revealed" } & Rect)
   | { type: "hatched"; first: boolean }
   | { type: "died"; starved: boolean }
-  | { type: "built"; kind: ChamberKind };
+  | { type: "built"; kind: ChamberKind; level: number };
 
-/** 칸 표시. Own은 군체가 스스로 정한 곳이라 플레이어가 지울 수 없다. */
-export const Mark = { None: 0, Player: 1, Own: 2 } as const;
+/** 방을 짓거나 넓힐 수 없는 이유 */
+export type Obstacle = "closed" | "unexplored" | "blocked" | "overlap" | "soil" | "special" | "busy" | "max";
+export interface Blueprint {
+  cells: number[];
+  path: number[];
+  cost: { soil: number; special: number };
+  problem?: Obstacle;
+}
+
+/** 칸 표시. Own은 군체가, Build는 플레이어가 지으려는 방이라 지우개로 지울 수 없다. */
+export const Mark = { None: 0, Player: 1, Own: 2, Build: 3 } as const;
 
 export interface ColonyData {
   ants: AntsSave;
@@ -57,9 +67,8 @@ export interface ColonyData {
   brood: Brood[];
   nextBroodId: number;
   /** null이면 불러올 때 지금 땅에 맞춰 새로 설계한다. */
-  plan: NestPlan | null;
-  built: number;
-  ordered: number;
+  rooms: RoomsData | null;
+  policy: PolicyId;
   marks: Uint8Array;
   piles: Pile[];
   foods: FoodSource[];
@@ -74,6 +83,9 @@ export interface ColonyStats {
   gathered: number;
   special: number;
   eaten: number;
+  /** 방을 짓는 데 쓴 흙과 특수 자원 */
+  spentSoil: number;
+  spentSpecial: number;
   hatched: number;
   died: number;
   starved: number;
@@ -106,6 +118,24 @@ export interface AntInfo {
   hunger: number;
 }
 
+/** 방 하나의 상세 정보 */
+export interface RoomInfo {
+  id: number;
+  kind: ChamberKind;
+  level: number;
+  source: Room["source"];
+  /** 짓거나 넓히는 중이면 진행률(0~1), 아니면 null */
+  progress: number | null;
+  expanding: boolean;
+  focus: boolean;
+  ants: number;
+  brood: number;
+  /** 이 방에 쌓인 양과 담을 수 있는 양. 저장실과 육아실만 */
+  stored: number;
+  capacity: number;
+  expand: { soil: number; special: number; problem?: Obstacle };
+}
+
 export class Colony {
   readonly ants: Ants;
   readonly tasks: TaskManager;
@@ -120,6 +150,7 @@ export class Colony {
   readonly stats: ColonyStats;
   readonly options: ColonyOptions;
   readonly piles: Pile[];
+  policy: PolicyId;
   /** 표시·짐·먹이·흙더미가 바뀔 때마다 증가한다. 화면이 다시 그릴 때를 안다. */
   revision = 0;
   private nextBroodId: number;
@@ -137,9 +168,11 @@ export class Colony {
     this.options = { ...DEFAULTS, ...options };
     this.nav = new Navigator(grid);
     const size = grid.dug.length;
-    const plan = structuredClone(data?.plan) ?? options.plan ?? planNest(world, GROWTH.length);
-    const built = data?.built ?? (options.plan ? plan.chambers.length : 0);
-    this.rooms = new Rooms(world, this.nav, grid.index(start.x, start.y), plan, built, data?.ordered ?? built);
+    const rooms =
+      structuredClone(data?.rooms) ??
+      (options.plan ? roomsFromPlan(structuredClone(options.plan), options.plan.chambers.length) : roomsFromPlan(planNest(world, GROWTH.length)));
+    this.rooms = new Rooms(world, this.nav, grid.index(start.x, start.y), rooms);
+    this.policy = data?.policy ?? "balanced";
     this.ants = data ? Ants.load(data.ants, this.options.maxAnts) : new Ants(this.options.maxAnts);
     this.tasks = new TaskManager(data?.tasks, data?.nextTaskId);
     this.queen = {
@@ -163,7 +196,7 @@ export class Colony {
     this.foods = data ? structuredClone(data.foods) : createFood(seed, grid.width, grid.surfaceY, start.x);
     this.stock = { ...(data?.stock ?? { food: 0, special: 0, waste: 0 }) };
     this.stats = {
-      ...(data?.stats ?? { dug: 0, gathered: 0, special: 0, eaten: 0, hatched: 0, died: 0, starved: 0, retreats: 0 }),
+      ...(data?.stats ?? { dug: 0, gathered: 0, special: 0, eaten: 0, spentSoil: 0, spentSpecial: 0, hatched: 0, died: 0, starved: 0, retreats: 0 }),
     };
     this.mover = new Mover(grid, this.ants);
   }
@@ -177,9 +210,8 @@ export class Colony {
       queen,
       brood,
       nextBroodId,
-      plan: rooms.plan,
-      built: rooms.built,
-      ordered: rooms.ordered,
+      rooms: rooms.data,
+      policy: this.policy,
       marks,
       piles,
       foods,
@@ -208,7 +240,7 @@ export class Colony {
     return this.rooms.mouth >= 0;
   }
   get foodCapacity(): number {
-    return this.options.frozen ? 1e9 : this.rooms.storage;
+    return this.options.frozen ? 1e9 : Math.floor(this.rooms.storage * POLICIES[this.policy].packing);
   }
   takeEvents(): ColonyEvent[] {
     const out = this.events;
@@ -269,6 +301,34 @@ export class Colony {
       hunger: Math.min(1, ants.hunger[i]!),
     };
   }
+  inspectRoom(id: number): RoomInfo | undefined {
+    const r = this.rooms.get(id);
+    if (!r) return undefined;
+    const { ants, stock } = this;
+    const { grid } = this.world;
+    const cells = new Set(r.cells);
+    let inside = 0;
+    for (let i = 0; i < ants.count; i++) if (cells.has(this.cellOf(i))) inside++;
+    const brood = this.brood.filter((b) => cells.has(grid.index(Math.floor(b.x), Math.floor(b.y)))).length;
+    const open = r.state === "done";
+    const space = (perCell: number) => (open ? Math.floor(r.cells.length * perCell) : 0);
+    const capacity = r.kind === "storage" ? space(LIFE.storage.perCell * POLICIES[this.policy].packing) : r.kind === "nursery" ? space(LIFE.brood.perCell) : 0;
+    const { cost, problem } = this.expansion(id);
+    return {
+      id,
+      kind: r.kind,
+      level: r.level,
+      source: r.source,
+      progress: open && !r.pending ? null : this.rooms.progress(r),
+      expanding: r.pending !== null,
+      focus: r.focus,
+      ants: inside,
+      brood,
+      stored: r.kind === "storage" ? Math.min(capacity, Math.round((stock.food * capacity) / Math.max(1, this.foodCapacity))) : brood,
+      capacity,
+      expand: { ...cost, ...(problem ? { problem } : {}) },
+    };
+  }
   private goalOf(i: number, task: Task | undefined): AntInfo["goal"] {
     const load = this.ants.load[i];
     switch (this.ants.job[i]) {
@@ -324,7 +384,7 @@ export class Colony {
     this.liveQueen(tick);
     for (const c of this.rooms.finish()) {
       this.revision++;
-      this.events.push({ type: "built", kind: c.kind });
+      this.events.push({ type: "built", kind: c.kind, level: c.level });
     }
     if (tick % 100 === 0) this.grow();
     if (tick % 3 === 0 && this.rooms.has("queen")) this.moveQueen(queen);
@@ -363,9 +423,9 @@ export class Colony {
     const wanted = alone
       ? brood.length < (queen.laid < LIFE.first.count ? LIFE.first.count : 1)
       : brood.length < this.rooms.broodRoom &&
-        ants.count + brood.length < this.rooms.housing &&
+        ants.count + brood.length < this.rooms.housing * POLICIES[this.policy].density &&
         // 새로 태어날 유충이 먹을 몫까지 남아 있을 때만 낳는다.
-        stock.food > brood.length * 0.6 + 3;
+        stock.food > brood.length * POLICIES[this.policy].reserve + 3;
     if (!wanted) {
       queen.nextEgg = 20;
       return;
@@ -375,13 +435,13 @@ export class Colony {
     const cell = this.world.grid.walkable(Math.floor(queen.x + spread), Math.floor(queen.y)) ? queen.x + spread : queen.x;
     brood.push({ id: this.nextBroodId++, stage: 0, age: 0, fed: 0, x: cell, y: queen.y, holder: 0, first });
     queen.laid++;
-    queen.nextEgg = first ? LIFE.queen.firstLayEvery : Math.round(LIFE.queen.layEvery / (0.3 + 0.7 * queen.health));
+    queen.nextEgg = first ? LIFE.queen.firstLayEvery : Math.round((LIFE.queen.layEvery * POLICIES[this.policy].laying) / (0.3 + 0.7 * queen.health));
   }
 
   /** 여왕방이 생기면 천천히 옮겨 간다. */
   private moveQueen(queen: Queen): void {
     const { grid } = this.world;
-    const room = this.rooms.chambers.find((c) => c.kind === "queen")!;
+    const room = this.rooms.done.find((c) => c.kind === "queen")!;
     const field = this.nav.to(grid.index(room.x, room.y - 1));
     const next = field.nextCell(Math.floor(queen.x), Math.floor(queen.y));
     if (next < 0) return;
@@ -397,10 +457,112 @@ export class Colony {
   /** 좁아지거나 저장실이 차면 다음 방을 짓기로 한다. */
   private grow(): void {
     const { rooms, ants, brood, stock } = this;
-    if (rooms.ordered > rooms.built || rooms.built >= rooms.plan.chambers.length) return;
     if (!this.opened || ants.count < LIFE.grow.workers) return;
-    const crowded = ants.count + brood.length >= rooms.housing * LIFE.grow.crowd;
-    if (crowded || stock.food >= rooms.storage * LIFE.grow.food) rooms.ordered++;
+    const crowded = ants.count + brood.length >= rooms.housing * LIFE.grow.crowd * POLICIES[this.policy].crowd;
+    if (crowded || stock.food >= this.foodCapacity * LIFE.grow.food) rooms.startNext();
+  }
+
+  // ---- 플레이어의 건설 ----
+
+  /** (x, y)를 가운데로 하는 방을 지으면 어떻게 되는지. 아무것도 바꾸지 않는다. */
+  blueprint(kind: BuildKind, x: number, y: number): Blueprint {
+    const { grid } = this.world;
+    const { rooms } = this;
+    const { w, h } = BUILD.sizes[kind];
+    const cost = { soil: BUILD.soil, special: 0 };
+    const spot = { x, y: Math.round(y + h / 2), w, h };
+    const inside = x - w / 2 > 1 && x + w / 2 < grid.width - 2 && spot.y - h > grid.surfaceY + 1 && spot.y < grid.height - 2;
+    if (!inside) return { cells: [], path: [], cost, problem: "blocked" };
+    const { cells, path, blocked, overlap } = designRoom(this.world, rooms.home, rooms.cells, this.occupied(), spot);
+    const problem: Obstacle | undefined =
+      rooms.mouth < 0
+        ? "closed"
+        : overlap > cells.length * 0.15
+          ? "overlap"
+          : cells.some((i) => !grid.explored[i])
+            ? "unexplored"
+            : blocked > 6 || cells.length < 12
+              ? "blocked"
+              : this.soil < cost.soil
+                ? "soil"
+                : undefined;
+    return { cells, path, cost, ...(problem ? { problem } : {}) };
+  }
+  build(kind: BuildKind, x: number, y: number): Obstacle | undefined {
+    const plan = this.blueprint(kind, x, y);
+    if (plan.problem) return plan.problem;
+    const { w, h } = BUILD.sizes[kind];
+    this.pay(plan.cost);
+    const { cells, path } = plan;
+    this.rooms.add({ kind, x, y: Math.round(y + h / 2), w, h, cells, path, level: 1, source: "player", state: "digging", pending: null, focus: false });
+    this.revision++;
+    return undefined;
+  }
+
+  /** 한 단계 넓히면 더 파게 될 칸과 비용 */
+  expansion(id: number): Blueprint & { w: number; h: number } {
+    const { grid } = this.world;
+    const r = this.rooms.get(id);
+    const cost = BUILD.expandCost[(r?.level ?? 1) - 1] ?? { soil: 0, special: 0 };
+    const none = { cells: [], path: [], cost, w: 0, h: 0 };
+    if (!r || r.state !== "done" || r.pending) return { ...none, problem: "busy" };
+    if (r.level >= BUILD.maxLevel) return { ...none, problem: "max" };
+    const w = r.w * BUILD.expand.w;
+    const h = r.h * BUILD.expand.h;
+    const own = new Set(r.cells);
+    const plan = designRoom(this.world, this.rooms.home, this.rooms.cells, this.occupied(r), { x: r.x, y: r.y, w, h });
+    const cells = plan.cells.filter((i) => !own.has(i) && grid.canCarve(i % grid.width, Math.floor(i / grid.width)));
+    const problem: Obstacle | undefined =
+      cells.length < 5 ? "blocked" : this.soil < cost.soil ? "soil" : this.stock.special < cost.special ? "special" : undefined;
+    return { cells, path: [], cost, w, h, ...(problem ? { problem } : {}) };
+  }
+  expand(id: number): Obstacle | undefined {
+    const { cells, cost, w, h, problem } = this.expansion(id);
+    if (problem) return problem;
+    this.pay(cost);
+    this.rooms.expand(this.rooms.get(id)!, { cells, w, h });
+    this.revision++;
+    return undefined;
+  }
+  /** 방의 쓰임을 바꾼다. 여왕방은 바꿀 수 없다. */
+  assignRoom(id: number, kind: BuildKind): void {
+    const r = this.rooms.get(id);
+    if (!r || r.kind === "queen") return;
+    r.kind = kind;
+    r.focus = false;
+    this.rooms.touch();
+    this.revision++;
+  }
+  focusRoom(id: number, focus: boolean): void {
+    const r = this.rooms.get(id);
+    if (!r) return;
+    r.focus = focus;
+    this.rooms.touch();
+    this.revision++;
+  }
+  /** 짓는 중인 방을 그만둔다. 파 놓은 곳은 통로로 남고, 쓴 흙은 돌려받지 못한다. */
+  cancelRoom(id: number): void {
+    const r = this.rooms.get(id);
+    if (!r || r.state !== "digging" || r.source !== "player") return;
+    this.rooms.remove(r);
+    for (const i of [...r.path, ...r.cells]) if (this.marks[i] === Mark.Build) this.marks[i] = Mark.None;
+    this.revision++;
+  }
+
+  private occupied(except?: Room): Uint8Array {
+    const out = new Uint8Array(this.marks.length);
+    for (const r of this.rooms.all) {
+      if (r === except || r.state === "planned") continue;
+      for (const i of [...r.cells, ...(r.pending?.cells ?? [])]) out[i] = 1;
+    }
+    return out;
+  }
+  /** 흙더미의 높은 곳부터 덜어 쓴다. */
+  private pay({ soil, special }: { soil: number; special: number }): void {
+    for (let n = 0; n < soil; n++) this.mound[this.mound.indexOf(Math.max(...this.mound))]!--;
+    this.stock.special -= special;
+    this.stats.spentSoil += soil;
+    this.stats.spentSpecial += special;
   }
 
   private die(i: number, starved: boolean): void {
@@ -431,13 +593,14 @@ export class Colony {
     }
     // 작은 군체는 쉴 여유가 없다.
     const limit = Math.max(Math.min(ants.count, 5), Math.ceil(ants.count * this.options.activeShare));
+    const crew = Math.max(1, COLONY.dig.crew + POLICIES[this.policy].crew);
     const crowded = (cell: number) => {
       const x = cell % grid.width;
       const y = Math.floor(cell / grid.width);
       const r = COLONY.dig.crewRadius;
-      return digging.filter((c) => Math.hypot((c % grid.width) - x, Math.floor(c / grid.width) - y) <= r).length >= COLONY.dig.crew;
+      return digging.filter((c) => Math.hypot((c % grid.width) - x, Math.floor(c / grid.width) - y) <= r).length >= crew;
     };
-    for (let round = 0; round < COLONY.forage.perSource && active < limit; round++) {
+    for (let round = 0; round < COLONY.forage.perSource + 4 && active < limit; round++) {
       let any = false;
       for (const t of this.tasks.open(tick)) {
         if (active >= limit || idle.length === 0) break;
@@ -488,10 +651,16 @@ export class Colony {
     const { mouth } = rooms;
     const out: Wanted[] = [];
 
+    const policy = POLICIES[this.policy];
+    const weigh = (type: TaskType, level: number) => level * (policy.weight[type] ?? 1);
+    const urgent = new Set<number>();
     if (!this.options.frozen)
-      for (const i of rooms.todo())
-        if (!this.marks[i] && grid.canCarve(i % w, Math.floor(i / w))) {
-          this.marks[i] = Mark.Own;
+      for (const { cells, player, focus } of rooms.todo())
+        for (const i of cells) {
+          if (focus) urgent.add(i);
+          const mark = player ? Mark.Build : Mark.Own;
+          if (this.marks[i] === Mark.Player || this.marks[i]! >= mark || !grid.canCarve(i % w, Math.floor(i / w))) continue;
+          this.marks[i] = mark;
           this.revision++;
         }
     this.marks.forEach((mark, i) => {
@@ -507,7 +676,7 @@ export class Colony {
           stand = grid.index(nx, ny);
         }
       }
-      const level = mark === Mark.Player ? priority.dig : mouth < 0 ? priority.entrance : priority.grow;
+      const level = mouth < 0 && urgent.has(i) ? priority.entrance : weigh("dig", mark === Mark.Own ? priority.grow : priority.dig) + (urgent.has(i) ? 1 : 0);
       if (stand >= 0) out.push({ type: "dig", target: i, stand, priority: level, maxAssignees: 1 });
     });
 
@@ -518,15 +687,15 @@ export class Colony {
       const cell = grid.index(Math.floor(b.x), Math.floor(b.y));
       const feeding = this.assignedTo("feed", b.id) > 0 && b.fed < LIFE.larvaFood;
       if (feeding || (isHungry(b) && stock.food > 0))
-        out.push({ type: "feed", target: b.id, stand: larder, priority: priority.feed, maxAssignees: 1 });
-      else if (!rooms.inNursery(cell)) out.push({ type: "move", target: b.id, stand: cell, priority: priority.move, maxAssignees: 1 });
+        out.push({ type: "feed", target: b.id, stand: larder, priority: weigh("feed", priority.feed), maxAssignees: 1 });
+      else if (!rooms.inNursery(cell)) out.push({ type: "move", target: b.id, stand: cell, priority: weigh("move", priority.move), maxAssignees: 1 });
     }
 
     for (const p of this.piles) {
       const outside = p.kind === Load.Soil || (p.kind === Load.Waste && !rooms.has("waste"));
       if (home.dist[p.cell] === UNREACHABLE || (outside && mouth < 0)) continue;
       if (p.kind === Load.Food && stock.food >= this.foodCapacity) continue;
-      out.push({ type: "haul", target: p.cell * 8 + p.kind, stand: p.cell, priority: priority.haul, maxAssignees: 1 });
+      out.push({ type: "haul", target: p.cell * 8 + p.kind, stand: p.cell, priority: weigh("haul", priority.haul), maxAssignees: 1 });
     }
     if (mouth < 0) return out;
 
@@ -534,26 +703,52 @@ export class Colony {
     let coming = this.piles.reduce((n, p) => n + (p.kind === Load.Food ? p.amount : 0), 0);
     for (let i = 0; i < ants.count; i++) if (ants.job[i] === Job.Forage || ants.load[i] === Load.Food) coming++;
     let room = this.foodCapacity - stock.food - coming;
-    const low = stock.food < Math.max(this.rooms.storage * COLONY.lowFood, ants.count * 0.8);
+    const low = stock.food < Math.max(this.foodCapacity * COLONY.lowFood, ants.count * 0.8);
     const sources = this.foods
       .map((f) => ({ f, cell: grid.index(f.x, f.y) }))
       .filter(({ cell }) => grid.explored[cell] && home.dist[cell] !== UNREACHABLE)
       .sort((a, b) => this.trail[b.cell]! - this.trail[a.cell]! || a.f.id - b.f.id);
     for (const { f, cell } of sources) {
       const now = this.assignedTo("forage", f.id);
-      const more = Math.max(0, Math.min(COLONY.forage.perSource, Math.floor(f.amount)) - now);
+      const more = Math.max(0, Math.min(COLONY.forage.perSource + policy.foragers, Math.floor(f.amount)) - now);
       const extra = Math.max(0, Math.min(room, more));
       room -= extra;
       // 페로몬이 진한 먹이터일수록 개미가 더 모인다.
       const pull = 0.7 + 0.3 * f.quality + Math.min(1, this.trail[cell]! / COLONY.trail.max);
-      out.push({ type: "forage", target: f.id, stand: cell, priority: (low ? priority.forageLow : priority.forage) * pull, maxAssignees: now + extra });
+      out.push({ type: "forage", target: f.id, stand: cell, priority: weigh("forage", low ? priority.forageLow : priority.forage) * pull, maxAssignees: now + extra });
     }
 
     const y = grid.surfaceY - 1;
     for (let x = 1; x < w - 1; x++) {
       const i = grid.index(x, y);
       if (grid.explored[i] && home.dist[i] !== UNREACHABLE && !(grid.explored[i - 1] && grid.explored[i + 1]))
-        out.push({ type: "explore", target: i, stand: i, priority: priority.explore, maxAssignees: 1 });
+        out.push({ type: "explore", target: i, stand: i, priority: weigh("explore", priority.explore), maxAssignees: 1 });
+    }
+    for (const i of this.lookouts(policy.scouts))
+      out.push({ type: "explore", target: i, stand: i, priority: weigh("explore", priority.explore), maxAssignees: 1 });
+    return out;
+  }
+
+  /** 안개와 가까운 굴 끝. 정찰하는 개미가 여기서 주변 땅을 살핀다. */
+  private lookouts(count: number): number[] {
+    if (!count) return [];
+    const { grid } = this.world;
+    const w = grid.width;
+    const { cells } = this.rooms;
+    const out: number[] = [];
+    for (let k = cells.length - 1; k >= 0 && out.length < count; k--) {
+      const i = cells[k]!;
+      const x = i % w;
+      const y = Math.floor(i / w);
+      if (out.some((j) => Math.hypot((j % w) - x, Math.floor(j / w) - y) < 8)) continue;
+      const r = COLONY.scoutSight - 1;
+      let dark = 0;
+      for (const [dx, dy] of RING) {
+        const nx = Math.round(x + dx * r);
+        const ny = Math.round(y + dy * r);
+        if (grid.inside(nx, ny) && !grid.explored[grid.index(nx, ny)]) dark++;
+      }
+      if (dark >= 2) out.push(i);
     }
     return out;
   }
@@ -594,6 +789,8 @@ export class Colony {
         if (ants.timer[i]!-- > 0) return;
         return this.pickUp(i, tick);
       case Job.Explore:
+        if (ants.timer[i]!-- > 0) return;
+        this.survey(i);
         this.tasks.complete(ants.task[i]!);
         return this.rest(i);
       case Job.Feed:
@@ -665,22 +862,30 @@ export class Colony {
     if (!next) return this.carry(i);
     this.take(i, next);
   }
-  /** 흙을 더 물 수 있으면 바로 옆 칸을 이어서 판다. */
+  /** 흙을 더 물 수 있으면 바로 옆 칸을 이어서 판다. 아직 오는 중인 개미가 맡은 칸이면 넘겨받는다. */
   private nextDig(i: number): Task | undefined {
     const { grid } = this.world;
+    const { ants } = this;
     const cell = this.cellOf(i);
     const x = cell % grid.width;
     const y = Math.floor(cell / grid.width);
     let best: Task | undefined;
     let near = 2.9;
+    let holder = -1;
     for (const t of this.tasks.all) {
-      if (t.type !== "dig" || t.assigned.length) continue;
-      const d = Math.hypot((t.stand % grid.width) - x, Math.floor(t.stand / grid.width) - y);
-      if (d < near) {
-        near = d;
-        best = t;
-      }
+      if (t.type !== "dig") continue;
+      const sx = t.stand % grid.width;
+      const sy = Math.floor(t.stand / grid.width);
+      // 빈 칸을 먼저 고른다.
+      const d = Math.hypot(sx - x, sy - y) + (t.assigned.length ? 1 : 0);
+      if (d >= near) continue;
+      const other = t.assigned.length ? ants.indexOf(t.assigned[0]!) : -1;
+      if (other >= 0 && (ants.working[other] || Math.hypot(ants.x[other]! - sx, ants.y[other]! - sy) < 4)) continue;
+      near = d;
+      best = t;
+      holder = other;
     }
+    if (best && holder >= 0) this.quit(holder);
     return best;
   }
 
@@ -688,7 +893,7 @@ export class Colony {
   private retreats(i: number, distance: number, tick: number): boolean {
     const { ants } = this;
     if (ants.load[i] || distance > 30 || (tick + ants.id[i]!) % 10 !== 0) return false;
-    if (this.mover.crowd(i, 1.2) < COLONY.dig.crowd || this.rng.next() >= COLONY.dig.retreat) return false;
+    if (this.mover.crowd(i, 1.2) < COLONY.dig.crowd + Math.max(0, POLICIES[this.policy].crew) || this.rng.next() >= COLONY.dig.retreat) return false;
     this.stats.retreats++;
     this.tasks.release(ants.task[i]!, ants.id[i]!, tick + 20);
     this.rest(i);
@@ -873,6 +1078,15 @@ export class Colony {
     return spread ? (ants.id[i]! % 3) * 5 : 0;
   }
 
+  /** 굴 안에서는 벽 너머를 살펴 주변을 밝힌다. */
+  private survey(i: number): void {
+    const { grid } = this.world;
+    const x = Math.floor(this.ants.x[i]!);
+    const y = Math.floor(this.ants.y[i]!);
+    const r = COLONY.scoutSight;
+    if (y >= grid.surfaceY && grid.reveal(x, y, r)) this.events.push({ type: "revealed", x0: x - r, y0: y - r, x1: x + r, y1: y + r });
+  }
+
   /** 밖에 나간 개미는 주변을 밝힌다. */
   private look(i: number, tick: number): void {
     const { grid } = this.world;
@@ -922,4 +1136,6 @@ const WAIT: Partial<Record<number, number>> = {
   [Job.Haul]: COLONY.haul.ticks,
   [Job.Feed]: 12,
   [Job.Move]: 8,
+  [Job.Explore]: 40,
 };
+const RING = Array.from({ length: 8 }, (_, k) => [Math.cos((k * Math.PI) / 4), Math.sin((k * Math.PI) / 4)] as const);

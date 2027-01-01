@@ -25,7 +25,7 @@ describe("자율 순환", () => {
     expect(c.ants.count).toBeGreaterThan(60);
     expect(c.stats.starved).toBe(0);
     // 여왕은 새 방으로, 새끼는 육아실로 옮겨 간다.
-    const room = c.rooms.chambers.find((r) => r.kind === "queen")!;
+    const room = c.rooms.done.find((r) => r.kind === "queen")!;
     expect(Math.hypot(c.queen.x - room.x, c.queen.y - room.y)).toBeLessThan(room.w);
   }, 60_000);
 
@@ -93,7 +93,7 @@ describe("굴착 지정", () => {
     const g = Game.create(2);
     const { grid, start } = g.world;
     const c = g.colony;
-    const own = c.rooms.plan.entrance[0]!;
+    const own = c.rooms.data.entrance[0]!;
     run(g, 5);
     expect(c.marks[own]).toBe(Mark.Own);
     expect(c.mark(own % grid.width, Math.floor(own / grid.width), false)).toBe(0);

@@ -49,9 +49,9 @@ export function violations(c: Colony): string[] {
   }
   if (assigned !== busy.size) bad.push("배정 수 불일치");
   const lying = (kind: number) => piles.reduce((n, p) => n + (p.kind === kind ? p.amount : 0), 0);
-  if (stats.dug - stats.special !== c.soil + loads[Load.Soil]! + lying(Load.Soil)) bad.push("흙이 사라지거나 늘어남");
+  if (stats.dug - stats.special !== c.soil + stats.spentSoil + loads[Load.Soil]! + lying(Load.Soil)) bad.push("흙이 사라지거나 늘어남");
   if (stats.gathered !== stats.eaten + stock.food + loads[Load.Food]! + lying(Load.Food)) bad.push("먹이가 사라지거나 늘어남");
-  if (stats.special !== stock.special + loads[Load.Special]! + lying(Load.Special)) bad.push("특수 자원이 사라지거나 늘어남");
+  if (stats.special !== stock.special + stats.spentSpecial + loads[Load.Special]! + lying(Load.Special)) bad.push("특수 자원이 사라지거나 늘어남");
   if (stats.died !== stock.waste + loads[Load.Waste]! + lying(Load.Waste)) bad.push("죽은 개미가 사라지거나 늘어남");
   const held = brood.filter((b) => b.holder);
   if (held.length !== loads[Load.Brood]) bad.push("나르는 새끼 수 불일치");

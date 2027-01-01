@@ -85,8 +85,8 @@ export class ItemsView {
 
   update(): void {
     const { brood, rooms, stock } = this.colony;
-    if (this.built !== rooms.built) this.layout();
-    this.fill(this.food, stock.food / rooms.storage);
+    if (this.built !== rooms.revision) this.layout();
+    this.fill(this.food, stock.food / this.colony.foodCapacity);
     this.fill(this.waste, stock.waste / 80);
 
     let n = 0;
@@ -107,9 +107,9 @@ export class ItemsView {
 
   private layout(): void {
     const { rooms, world } = this.colony;
-    this.built = rooms.built;
+    this.built = rooms.revision;
     this.heaps.removeChildren().forEach((c) => c.destroy());
-    const of = (kind: "storage" | "waste") => rooms.chambers.filter((c) => c.kind === kind);
+    const of = (kind: "storage" | "waste") => rooms.done.filter((c) => c.kind === kind);
     const stores = of("storage");
     const start = { x: world.start.x - 1, y: world.start.y + 2, w: 4, h: 1.6 };
     this.food = (stores.length ? stores : [start]).map((r) => this.heap(r, this.tex.seeds, 0.74));

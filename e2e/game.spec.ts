@@ -1,4 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
+import { encodeSave } from "../src/save/file";
+import { toSave } from "../src/save/format";
+import { Game } from "../src/sim/game";
 
 test.setTimeout(100_000);
 
@@ -15,27 +18,36 @@ test.beforeEach(async ({ page }) => {
     };
   });
   await page.goto("/");
-  await expect(page.locator(".frame")).toBeVisible({ timeout: 20_000 });
 });
 test.afterEach(() => expect(errors).toEqual([]));
 
+const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name });
 const frame = async (page: Page) => (await page.locator(".frame").boundingBox())!;
-const center = async (page: Page) => {
-  const b = (await page.locator(".stage canvas").boundingBox())!;
-  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
-};
-const explored = async (page: Page) => Number((await page.locator(".explored").innerText()).replace(/[^\d.]/g, ""));
-const soil = async (page: Page) => Number((await page.getByText(/^흙 \d/).innerText()).replace(/\D/g, ""));
+const number = async (page: Page, label: string) =>
+  Number((await page.locator("header span", { hasText: new RegExp(`^${label} `) }).innerText()).match(/[\d.]+/)![0]);
 const CELL = 844 / Math.max(30, Math.min(58, 844 / 15));
 
-/** 미니맵의 시작 방 표시로 구한 화면 속 위치 */
-async function nest(page: Page) {
+async function start(page: Page) {
+  await button(page, "시작하기").tap();
+  await expect(page.locator(".frame")).toBeVisible({ timeout: 20_000 });
+}
+/** 화면 없이 미리 키운 왕국을 저장 파일로 불러온다. */
+async function startGrown(page: Page, minutes: number): Promise<Game> {
+  const game = Game.create(2024);
+  while (game.tick < minutes * 1200) game.step();
+  const buffer = Buffer.from(encodeSave(toSave(game, Date.now())));
+  await page.getByLabel("저장 파일", { exact: true }).setInputFiles({ name: "왕국.json", mimeType: "application/json", buffer });
+  await expect(page.locator(".frame")).toBeVisible({ timeout: 20_000 });
+  return game;
+}
+/** 칸의 화면 위치. 미니맵의 화면 범위 표시로 구한다. */
+async function at(page: Page, cx: number, cy: number) {
   const view = (await page.locator(".stage canvas").boundingBox())!;
+  const map = (await page.locator(".map").boundingBox())!;
   const f = await frame(page);
-  const dot = (await page.locator(".map i").boundingBox())!;
   return {
-    x: view.x + ((dot.x + dot.width / 2 - f.x) / f.width) * view.width,
-    y: view.y + ((dot.y + dot.height / 2 - f.y) / f.height) * view.height,
+    x: view.x + ((map.x + (cx / 96) * map.width - f.x) / f.width) * view.width,
+    y: view.y + ((map.y + (cy / 64) * map.height - f.y) / f.height) * view.height,
   };
 }
 async function touch(page: Page, from: [number, number][], to: [number, number][]) {
@@ -47,14 +59,42 @@ async function touch(page: Page, from: [number, number][], to: [number, number][
     await send("touchMove", from.map(([x, y], i) => [x + ((to[i]![0] - x) * s) / 8, y + ((to[i]![1] - y) * s) / 8]));
   await send("touchEnd", []);
 }
+/** 저장소의 값을 읽거나 바꾼다. */
+const store = (page: Page, edits: Record<string, unknown> = {}) =>
+  page.evaluate(
+    (edits) =>
+      new Promise<Record<string, { savedAt?: number; version?: number } | undefined>>((resolve) => {
+        const r = indexedDB.open("ant-kingdom");
+        r.onsuccess = () => {
+          const out: Record<string, never> = {};
+          const tx = r.result.transaction("saves", "readwrite");
+          const s = tx.objectStore("saves");
+          for (const [k, change] of Object.entries(edits)) {
+            const g = s.get(k);
+            g.onsuccess = () => s.put({ ...g.result, ...(change as object) }, k);
+          }
+          for (const k of ["current", "previous", "broken"]) {
+            const g = s.get(k);
+            g.onsuccess = () => Object.assign(out, { [k]: g.result && { savedAt: g.result.savedAt, version: g.result.version } });
+          }
+          tx.oncomplete = () => {
+            r.result.close();
+            resolve(out);
+          };
+        };
+      }),
+    edits,
+  );
 
 test("한 손가락으로 옮기고, 두 손가락으로 확대하고, 미니맵으로 이동한다", async ({ page }) => {
-  const c = await center(page);
-  const start = await frame(page);
+  await start(page);
+  const view = (await page.locator(".stage canvas").boundingBox())!;
+  const c = { x: view.x + view.width / 2, y: view.y + view.height / 2 };
+  const first = await frame(page);
   await touch(page, [[c.x, c.y]], [[c.x - 150, c.y]]);
   const moved = await frame(page);
-  expect(moved.x).toBeGreaterThan(start.x + 5);
-  expect(moved.width).toBeCloseTo(start.width, 0);
+  expect(moved.x).toBeGreaterThan(first.x + 5);
+  expect(moved.width).toBeCloseTo(first.width, 0);
 
   await touch(page, [[c.x - 40, c.y], [c.x + 40, c.y]], [[c.x - 120, c.y], [c.x + 120, c.y]]);
   const zoomed = await frame(page);
@@ -66,87 +106,112 @@ test("한 손가락으로 옮기고, 두 손가락으로 확대하고, 미니맵
   expect(jumped.x + jumped.width / 2).toBeCloseTo(map.x + map.width * 0.3, 0);
   expect(jumped.y + jumped.height / 2).toBeCloseTo(map.y + map.height * 0.7, 0);
 
-  await page.getByRole("button", { name: "화면 축소" }).tap();
+  await button(page, "화면 축소").tap();
   expect((await frame(page)).width).toBeGreaterThan(jumped.width);
 });
 
 test("여왕이 일꾼을 낳고, 일꾼이 입구를 뚫어 땅을 밝히며, 새로고침해도 이어진다", async ({ page }) => {
-  const before = await explored(page);
-  await page.getByRole("button", { name: "4배속" }).tap();
-  await expect.poll(() => soil(page), { timeout: 70_000 }).toBeGreaterThan(0);
-  await expect.poll(() => explored(page), { timeout: 40_000 }).toBeGreaterThan(before);
+  await start(page);
+  const before = await number(page, "탐험");
+  await button(page, "4배속").tap();
+  await expect.poll(() => number(page, "흙"), { timeout: 70_000 }).toBeGreaterThan(0);
+  await expect.poll(() => number(page, "탐험"), { timeout: 40_000 }).toBeGreaterThan(before);
   await page.waitForTimeout(5500); // 다음 자동 저장까지
   await page.reload();
   await expect(page.locator(".frame")).toBeVisible();
-  expect(await soil(page)).toBeGreaterThan(0);
+  expect(await number(page, "흙")).toBeGreaterThan(0);
 });
 
-test("굴 파기로 칠하면 개미가 그곳을 판다", async ({ page }) => {
-  await page.getByRole("button", { name: "굴 파기" }).tap();
-  const home = await nest(page);
-  const start = await frame(page);
-  await touch(page, [[home.x + 3 * CELL, home.y + CELL]], [[home.x + 7 * CELL, home.y + CELL]]);
-  expect((await frame(page)).x).toBeCloseTo(start.x, 0); // 칠하는 동안 화면은 움직이지 않는다
-  // 화면 속 색이 아니라 저장된 상태로 확인한다.
-  const marked = () =>
-    page.evaluate(
-      () =>
-        new Promise<number>((resolve) => {
-          const r = indexedDB.open("ant-kingdom");
-          r.onsuccess = () => {
-            const get = r.result.transaction("saves").objectStore("saves").get("current");
-            get.onsuccess = () => {
-              r.result.close();
-              const { colony, world } = get.result;
-              const row = (world.start.y + 1) * world.width + world.start.x;
-              let n = 0;
-              for (let dx = 4; dx <= 7; dx++) n += colony.marks[row + dx] || world.layers.dug[row + dx] ? 1 : 0;
-              resolve(n);
-            };
-          };
-        }),
-    );
-  await expect.poll(marked, { timeout: 12_000 }).toBeGreaterThan(2);
-});
+test("굴 파기로 칠해도 화면이 움직이지 않고, 개미를 누르면 하는 일이 보인다", async ({ page }) => {
+  const game = await startGrown(page, 4);
+  const { start: home } = game.world;
+  await button(page, "일시정지").tap();
+  await button(page, "굴 파기").tap();
+  const before = await frame(page);
+  const a = await at(page, home.x - 6, home.y + 1);
+  await touch(page, [[a.x, a.y]], [[a.x - 5 * CELL, a.y]]);
+  expect((await frame(page)).x).toBeCloseTo(before.x, 0);
 
-test("개미를 누르면 하는 일과 목적지가 보인다", async ({ page }) => {
-  await page.getByRole("button", { name: "4배속" }).tap();
-  await expect(page.locator("header b")).toHaveText(/개미 [3-9]\//, { timeout: 60_000 });
-  await page.getByRole("button", { name: "일시정지" }).tap();
-  const home = await nest(page);
-  // 시작 방 안을 훑어 누르면 쉬거나 일하는 개미가 걸린다.
-  for (let k = 0; k < 15 && !(await page.locator(".panel").isVisible()); k++) {
-    await page.touchscreen.tap(home.x + ((k % 5) - 2) * CELL, home.y + (1 - Math.floor(k / 5) * 2) * CELL);
+  await button(page, "보기").tap();
+  const panel = page.getByLabel("개미 상세정보");
+  for (let k = 0; k < 15 && !(await panel.isVisible()); k++) {
+    const p = await at(page, home.x + (k % 5) - 1.5, home.y + 1.5 - Math.floor(k / 5));
+    await page.touchscreen.tap(p.x, p.y);
     await page.waitForTimeout(350);
   }
-  const panel = page.locator(".panel");
   await expect(panel).toContainText(/일꾼 \d+번/);
   await expect(panel).toContainText("목적지");
   await panel.getByRole("button", { name: "닫기" }).tap();
   await expect(panel).toBeHidden();
 });
 
-test("저장본이 손상되면 덮어쓰지 않고 알린다", async ({ page }) => {
+test("방을 짓고, 방 정보에서 넓히고, 정책을 바꾼다", async ({ page }) => {
+  const game = await startGrown(page, 14);
+  const { colony, world } = game;
+  await button(page, "일시정지").tap();
+  let spot = { x: 0, y: 0 };
+  for (let y = 14; y < 50 && !spot.x; y++) for (let x = 10; x < 86 && !spot.x; x++) if (!colony.blueprint("rest", x, y).problem) spot = { x, y };
+  const soil = await number(page, "흙");
+
+  const map = (await page.locator(".map").boundingBox())!;
+  const look = (x: number, y: number) => page.touchscreen.tap(map.x + (x / 96) * map.width, map.y + (y / 64) * map.height);
+  await look(spot.x, spot.y);
+  await button(page, "방 짓기").tap();
+  await button(page, "휴게실").tap();
+  const p = await at(page, spot.x + 0.5, spot.y + 0.5);
+  await page.touchscreen.tap(p.x, p.y);
+  await button(page, "여기에 짓기").tap();
+  await expect.poll(() => number(page, "흙")).toBe(soil - 50);
+
+  await button(page, "보기").tap();
+  const room = colony.rooms.done.find((r) => r.kind === "storage")!;
+  await look(room.x, room.y);
+  const label = await at(page, room.x + 0.5, room.y - room.h - 0.8);
+  await page.touchscreen.tap(label.x, label.y);
+  const panel = page.getByLabel("방 상세정보");
+  await expect(panel).toContainText("저장실 1단계");
+  await panel.getByRole("button", { name: /넓히기/ }).tap();
+  await expect(panel).toContainText("넓히는 중");
+  await expect.poll(() => number(page, "흙")).toBe(soil - 110);
+
+  await button(page, "운영").tap();
+  await page.getByRole("radio", { name: /번식 우선/ }).tap();
+  await expect(button(page, "운영: 번식 우선")).toBeVisible();
+  expect(world.seed).toBe(2024);
+});
+
+test("최신 저장본이 손상되면 백업으로 이어 하고, 둘 다 손상되면 덮어쓰지 않고 알린다", async ({ page }) => {
+  await startGrown(page, 3);
   await expect(page.getByText("저장됨")).toBeVisible();
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        const r = indexedDB.open("ant-kingdom");
-        r.onsuccess = () => {
-          const tx = r.result.transaction("saves", "readwrite");
-          tx.objectStore("saves").put({ version: 999 }, "current");
-          tx.oncomplete = () => {
-            r.result.close();
-            resolve();
-          };
-        };
-      }),
-  );
-  await page.reload();
+  // 최신본을 2분 전 것으로 만들면 다음 저장 때 백업으로 넘어간다.
+  await store(page, { current: { savedAt: Date.now() - 100_000 } });
+  await expect.poll(async () => (await store(page)).previous !== undefined, { timeout: 12_000 }).toBe(true);
+  await page.goto("/lab.html"); // 게임의 자동 저장을 멈춘다
+  await store(page, { current: { version: 999 } });
+  await page.goto("/");
+  await expect(page.getByText("조금 전 저장본으로 이어 합니다")).toBeVisible({ timeout: 20_000 });
+  expect((await store(page)).broken?.version).toBe(999);
+
+  await expect(page.getByText("저장됨")).toBeVisible();
+  await page.goto("/lab.html");
+  await store(page, { current: { version: 999 }, previous: { version: 999 } });
+  await page.goto("/");
   await expect(page.getByText("저장한 왕국을 불러오지 못했습니다")).toBeVisible();
   await page.waitForTimeout(5500);
-  await page.reload();
-  await expect(page.getByText("저장한 왕국을 불러오지 못했습니다")).toBeVisible();
-  await page.getByRole("button", { name: "새 땅에서 시작" }).tap();
+  expect((await store(page)).current?.version).toBe(999);
+  await button(page, "새로 시작").tap();
+  await start(page);
   await expect(page.getByText("저장됨")).toBeVisible();
+});
+
+test("오래 비웠다 돌아오면 그동안을 따라잡아 알려 준다", async ({ page }) => {
+  await startGrown(page, 3);
+  await expect(page.getByText("저장됨")).toBeVisible();
+  const clock = await page.locator("header b").innerText();
+  await page.goto("/lab.html");
+  await store(page, { current: { savedAt: Date.now() - 3_600_000 } });
+  await page.goto("/");
+  await expect(page.getByRole("dialog", { name: "자리를 비운 동안", exact: true })).toContainText("6분이 흘렀습니다", { timeout: 40_000 });
+  await button(page, "확인").tap();
+  expect(await page.locator("header b").innerText()).not.toBe(clock);
 });

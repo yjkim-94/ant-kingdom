@@ -108,34 +108,78 @@ export function planNest(world: World, count: number): NestPlan {
   return prune(grid, grid.index(start.x, start.y), plan);
 }
 
-/** 순서대로 팠을 때 끝내 닿을 수 없는 칸을 뺀다. 하나라도 남으면 방이 완성되지 않는다. */
-function prune(grid: Grid, home: number, plan: NestPlan): NestPlan {
+/** 순서대로 팠을 때 닿을 수 있는 칸. 이미 이어진 굴도 포함한다. */
+export function reachable(grid: Grid, home: number, groups: number[][]): Uint8Array {
   const W = grid.width;
   const open = new Uint8Array(grid.dug.length);
+  const around = (i: number) => [i + 1, i - 1, i + W, i - W];
   const flood = (from: number, allowed: (i: number) => boolean) => {
     const stack = [from];
     open[from] = 1;
-    while (stack.length) {
-      const i = stack.pop()!;
-      for (const j of [i + 1, i - 1, i + W, i - W])
+    while (stack.length)
+      for (const j of around(stack.pop()!))
         if (!open[j] && allowed(j)) {
           open[j] = 1;
           stack.push(j);
         }
-    }
   };
   flood(home, (i) => grid.dug[i] === 1);
-  const reach = (groups: number[][]) => {
-    const wanted = new Set(groups.flat());
-    const allowed = (i: number) => wanted.has(i) || grid.dug[i] === 1;
-    for (const i of wanted) if (!open[i] && [i + 1, i - 1, i + W, i - W].some((j) => open[j])) flood(i, allowed);
-    return groups.map((g) => g.filter((i) => open[i]));
-  };
-  plan.entrance = reach([plan.entrance])[0]!;
-  for (const c of plan.chambers) [c.path, c.cells] = reach([c.path, c.cells]) as [number[], number[]];
-  for (const l of plan.links) l.cells = reach([l.cells])[0]!;
+  for (const group of groups) {
+    const wanted = new Set(group);
+    for (const i of wanted)
+      if (!open[i] && around(i).some((j) => open[j])) flood(i, (j) => wanted.has(j) || grid.dug[j] === 1);
+  }
+  return open;
+}
+
+/** 끝내 닿을 수 없는 칸을 뺀다. 하나라도 남으면 방이 완성되지 않는다. */
+function prune(grid: Grid, home: number, plan: NestPlan): NestPlan {
+  const rooms = plan.chambers.map((c) => [...c.path, ...c.cells]);
+  const open = reachable(grid, home, [plan.entrance, ...rooms, ...plan.links.map((l) => l.cells)]);
+  const keep = (cells: number[]) => cells.filter((i) => open[i]);
+  plan.entrance = keep(plan.entrance);
+  for (const c of plan.chambers) [c.path, c.cells] = [keep(c.path), keep(c.cells)];
+  for (const l of plan.links) l.cells = keep(l.cells);
   plan.chambers = plan.chambers.filter((c) => c.cells.length > 0);
   return plan;
+}
+
+/** 지정한 자리에 지을 방. 이미 파 놓은 공간도 방으로 삼을 수 있다. */
+export function designRoom(
+  world: World,
+  home: number,
+  nest: readonly number[],
+  others: Uint8Array,
+  spot: { x: number; y: number; w: number; h: number },
+): { cells: number[]; path: number[]; blocked: number; overlap: number } {
+  const { grid, seed } = world;
+  const W = grid.width;
+  const rough = valueNoise(seed ^ 0x1b873593);
+  const door = grid.index(spot.x, spot.y - 1);
+  const all = chamberCells(grid, { ...spot, dir: 1 }, rough);
+  const cells = all.filter((i) => !others[i]);
+  let blocked = 0;
+  for (let y = Math.ceil(spot.y - spot.h * 0.7); y <= spot.y; y++)
+    for (let x = Math.ceil(spot.x - spot.w * 0.4); x <= spot.x + spot.w * 0.4; x++) if (!grid.canCarve(x, y) && !walk(grid, x, y)) blocked++;
+  const result = { cells, path: [] as number[], blocked, overlap: all.length - cells.length };
+  if (!grid.canCarve(spot.x, spot.y - 1) && !walk(grid, spot.x, spot.y - 1)) return { ...result, blocked: 999 };
+
+  let from = home;
+  let near = Number.POSITIVE_INFINITY;
+  for (const i of nest) {
+    const d = Math.hypot((i % W) - spot.x, Math.floor(i / W) - spot.y);
+    if (d < near) {
+      near = d;
+      from = i;
+    }
+  }
+  const path = route(grid, others, rough, { x: from % W, y: Math.floor(from / W) }, { x: spot.x, y: spot.y - 1 });
+  if (!path) return { ...result, blocked: 999 };
+  result.path = widen(grid, path, rough);
+  const open = reachable(grid, home, [[...result.path, ...cells]]);
+  result.path = result.path.filter((i) => open[i]);
+  result.cells = open[door] ? cells.filter((i) => open[i]) : [];
+  return result;
 }
 
 export function carvePlan(grid: Grid, plan: NestPlan): void {

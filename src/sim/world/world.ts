@@ -27,6 +27,8 @@ export interface Features {
 }
 export interface World extends Features {
   seed: number;
+  /** 종족 번호. config/species.ts의 id */
+  species: string;
   grid: Grid;
   start: { x: number; y: number };
 }
