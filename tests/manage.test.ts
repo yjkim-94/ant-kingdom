@@ -96,9 +96,9 @@ describe("건설", () => {
     expect(c.build("storage", queen.x, queen.y - 2)).toBe("queen");
     expect(c.rooms.all).toContain(queen);
     c.rooms.remove(queen);
-    c.goal = 4;
+    c.goals.growth = 4;
     run(g, 40);
-    expect(c.goal).toBeGreaterThan(4);
+    expect(c.goals.growth).toBeGreaterThan(4);
   });
 
   it("넓히면 단계가 오르고 용량이 늘며, 비용이 모자라면 거절한다", () => {

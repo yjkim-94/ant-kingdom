@@ -13,13 +13,13 @@ import { clearSaves, writeSave } from "../save/store";
 import { type Command, Game } from "../sim/game";
 import { AntPanel } from "./AntPanel";
 import { sound } from "../app/sound";
-import { GoalCard } from "./GoalCard";
+import { GoalCard, SpringCard } from "./GoalCard";
 import { Icon, type IconName } from "./Icon";
 import { Minimap } from "./Minimap";
 import { RoomPanel } from "./RoomPanel";
 import { ImportButton, PolicySheet, Sheet, StartScreen, StorySheet } from "./Sheets";
-import { goalAt } from "../sim/story";
-import { clockText, errorText, goalText, PROBLEMS, tell } from "./words";
+import { type Entry, goalsAt } from "../sim/story";
+import { clockText, errorText, goalText, PROBLEMS, rank, tell } from "./words";
 
 const SAVE_EVERY = 5000;
 const HINTS: Record<Tool, string> = {
@@ -77,6 +77,20 @@ export function GameScreen() {
   /** 0.25초마다 올려 상태 표시를 다시 그린다. */
   const [, setBeat] = useState(0);
   const [note, setNote] = useState("");
+  /** 아직 보여 주지 않은 소식. 앞의 소식을 덮어쓰지 않고 차례로 보여 준다. */
+  const news = useRef<{ text: string; rank: number }[]>([]);
+  const shown = useRef({ text: "", at: 0 });
+  const [waiting, setWaiting] = useState(0);
+  const post = useCallback((text: string, rank: number) => {
+    const list = news.current;
+    if (text === shown.current.text || list.some((n) => n.text === text)) return;
+    list.push({ text, rank });
+    list.sort((a, b) => b.rank - a.rank);
+    list.length = Math.min(list.length, 6);
+    setWaiting((n) => n + 1);
+  }, []);
+  /** 막 지나온 겨울의 결과 */
+  const [spring, setSpring] = useState<Extract<Entry, { kind: "thaw" }>>();
   const [status, setStatus] = useState("");
   const [tool, setTool] = useState<Tool>("look");
   const [kind, setKind] = useState<BuildKind>("storage");
@@ -137,6 +151,11 @@ export function GameScreen() {
       if (!mine) return setPhase({ at: "elsewhere" });
       owner.current = true;
       const now = ++turn.current;
+      // 그사이 다른 탭에서 멈추거나 다시 돌렸을 수 있다.
+      if (wasPaused() !== (speedNow.current === 0)) {
+        speedNow.current = wasPaused() ? 0 : 1;
+        setSpeed(speedNow.current);
+      }
       await loadGame().then(
       (found) => {
         if (turn.current !== now) return;
@@ -196,13 +215,16 @@ export function GameScreen() {
         v.onEvent = (e) => {
           const said = tell(e);
           if (said) sound.play(said.cue);
-          if (said?.text) setNote(said.text);
+          // 누른 것에 대한 답은 바로, 왕국의 소식은 차례로 보여 준다.
+          if (said?.text && e.type === "refused") setNote(said.text);
+          else if (said?.text) post(said.text, rank(e));
+          if (e.type === "season") setSpring(e.phase === "thaw" ? game.colony.journal.findLast((x) => x.kind === "thaw") : undefined);
           if (e.type === "dug" && e.found) {
             // 잇달아 나오는 발견은 모아서 한 번에 알린다.
             finds++;
             clearTimeout(findTimer);
             findTimer = setTimeout(() => {
-              setNote(`묻혀 있던 특수 자원을 ${finds}개 찾았습니다`);
+              post(`묻혀 있던 특수 자원을 ${finds}개 찾았습니다`, 1);
               finds = 0;
             }, 1500);
           }
@@ -221,20 +243,29 @@ export function GameScreen() {
     return () => {
       alive = false;
       clearTimeout(findTimer);
+      news.current = [];
+      setSpring(undefined);
       live?.destroy();
       setView(undefined);
       setSelected(undefined);
       setGhost(undefined);
       setTool("look");
     };
-  }, [game]);
+  }, [game, post]);
 
   // 안내는 읽을 만큼만 보여 준다. 짓는 동안의 안내는 남겨 둔다.
   useEffect(() => {
-    if (!note || tool === "build") return;
-    const timer = setTimeout(() => setNote(""), 7000);
+    if (shown.current.text !== note) shown.current = { text: note, at: performance.now() };
+    if ((!note && !news.current.length) || tool === "build") return;
+    const stay = !note ? 0 : news.current.length ? 2500 : 7000;
+    const timer = setTimeout(() => setNote(news.current.shift()?.text ?? ""), Math.max(0, shown.current.at + stay - performance.now()));
     return () => clearTimeout(timer);
-  }, [note, tool]);
+  }, [note, tool, waiting]);
+  useEffect(() => {
+    if (!spring) return;
+    const timer = setTimeout(() => setSpring(undefined), 15_000);
+    return () => clearTimeout(timer);
+  }, [spring]);
 
   const send = (c: Command) => {
     game?.send(c);
@@ -351,9 +382,10 @@ export function GameScreen() {
       {selected && "ant" in selected && <AntPanel key={selected.ant.id} ant={selected.ant} send={send} onClose={close} />}
       {selected && "room" in selected && <RoomPanel room={selected.room} send={send} onClose={close} />}
 
-      {colony && <GoalCard colony={colony} onOpen={() => setSheet("story")} />}
+      {colony && <GoalCard colony={colony} onStory={() => setSheet("story")} onPolicy={() => setSheet("policy")} />}
 
       <div className="bottom">
+        {spring && <SpringCard entry={spring} onClose={() => setSpring(undefined)} />}
         {note && !ghost && <p className="hint">{note}</p>}
         {tool === "build" && ghost && (
           <div className="bar">
@@ -448,7 +480,7 @@ export function GameScreen() {
             <li>먹이 {signed(report.food)}</li>
             {report.rooms > 0 && <li>새로 완성한 방 {report.rooms}개</li>}
           </ul>
-          {colony && <p>다음 목표: {goalText(goalAt(colony.goal))}</p>}
+          {colony && <p>다음 목표: {goalText(goalsAt(colony.goals).growth ?? goalsAt(colony.goals).winter)}</p>}
           <button className="go" onClick={() => setReport(undefined)}>
             확인
           </button>

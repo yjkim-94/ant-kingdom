@@ -69,7 +69,7 @@ describe("저장", () => {
     const before = Game.create(3);
     run(before, 4000);
     const save = toSave(before, 0);
-    const { queen, brood, nextBroodId, rooms, policy, goal, season, journal, names, watched, ...colony } = save.colony!;
+    const { queen, brood, nextBroodId, rooms, policy, goals, season, journal, names, watched, ...colony } = save.colony!;
     const { amount, age, life, hunger, size, ...ants } = colony.ants;
     // 버전 2의 개미는 한 번에 한 칸만 날랐고 새끼를 나르지 않았다.
     const load = ants.load.map((k) => (k === 4 || k === 5 ? 0 : k));
@@ -86,7 +86,7 @@ describe("저장", () => {
     const before = Game.create(3);
     run(before, 9000);
     const save = toSave(before, 0);
-    const { rooms, policy, goal, season, journal, names, watched, stats, ...rest } = save.colony!;
+    const { rooms, policy, goals, season, journal, names, watched, stats, ...rest } = save.colony!;
     // 목표 보상이 없던 때이므로 받은 만큼 흙더미와 자원에서 뺀다.
     const { spentSoil, spentSpecial, giftSoil, giftSpecial, ...oldStats } = stats;
     oldStats.dug += giftSoil;
@@ -108,13 +108,28 @@ describe("저장", () => {
     const before = Game.create(3);
     run(before, 9000);
     const save = toSave(before, 0);
-    const { goal, season, journal, names, watched, stats, ...rest } = save.colony!;
+    const { goals, season, journal, names, watched, stats, ...rest } = save.colony!;
     const { giftSoil, giftSpecial, ...oldStats } = stats;
     const g = fromSave(structuredClone({ ...save, version: 4, colony: { ...rest, stats: oldStats } }));
-    expect(g.colony.goal).toBe(goal);
+    expect(g.colony.goals).toEqual(goals);
     expect(g.colony.season).toMatchObject({ clock: 0, passed: 0 });
     run(g, 200);
     expect(g.colony.stats.giftSoil).toBe(0);
+  });
+
+  it("버전 5의 한 줄 목표는 두 갈래로 나뉘고, 받은 보상을 다시 주지 않는다", () => {
+    const before = Game.create(3);
+    run(before, 9000);
+    const save = toSave(before, 0);
+    const { goals: _, season, ...rest } = save.colony!;
+    const { bounty, lean, ...oldSeason } = season;
+    const old = (goal: number) =>
+      fromSave(structuredClone({ ...save, version: 5, colony: { ...rest, goal, season: oldSeason, journal: [{ tick: 9, kind: "goal", index: 7 }, { tick: 10, kind: "goal", index: 12 }] } })).colony;
+    expect([0, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((k) => Object.values(old(k).goals))).toEqual([
+      [0, 0], [3, 0], [5, 0], [5, 1], [6, 1], [7, 1], [7, 3], [10, 3], [10, 5], [10, 7], [10, 8],
+    ]);
+    expect(old(13).journal).toEqual([{ tick: 9, kind: "goal", goal: "explore", need: 70 }, { tick: 10, kind: "goal", goal: "winters", need: 15 }]);
+    expect(old(6).season).toMatchObject({ bounty: 0, lean: 0 });
   });
 
   it("모르는 형식, 미래 버전, 손상된 파일은 거절한다", () => {

@@ -2,6 +2,8 @@
 export const COLONY = {
   /** 동시에 일하는 개미의 최대 비율. 나머지는 쉬면서 빈자리를 채운다. */
   activeShare: 0.55,
+  /** 먹이가 이 비율(일꾼 한 마리당)보다 적으면 쉬던 개미까지 나선다 */
+  hungry: { food: 0.5, activeShare: 0.85 },
   /** 작업을 다시 배정하는 간격(틱) */
   planEvery: 5,
   /** 실패한 작업을 다시 시도하기까지(틱) */
@@ -20,7 +22,7 @@ export const COLONY = {
     retreat: 0.34,
     crowd: 5,
   },
-  forage: { ticks: 30, perSource: 8 },
+  forage: { ticks: 30, perSource: 14 },
   haul: { ticks: 10 },
   priority: { entrance: 5, feed: 4.6, move: 3.4, forageLow: 4, forage: 2.5, dig: 3.2, grow: 2.9, haul: 3.2, explore: 1.5 },
   /** 식량이 이 비율보다 적으면 채집을 우선한다. */

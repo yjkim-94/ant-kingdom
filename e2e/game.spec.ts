@@ -165,7 +165,7 @@ test("방을 짓고, 방 정보에서 넓히고, 정책을 바꾼다", async ({ 
 
   await button(page, "보기").tap();
   const room = colony.rooms.done.find((r) => r.kind === "storage")!;
-  await look(room.x, room.y);
+  await look(room.x, room.y - 7); // 이름표가 위쪽 목표 카드에 가리지 않게 조금 위를 본다
   const label = await at(page, room.x + 0.5, room.y - room.h - 0.8);
   await page.touchscreen.tap(label.x, label.y);
   const panel = page.getByLabel("방 상세정보");
@@ -174,7 +174,7 @@ test("방을 짓고, 방 정보에서 넓히고, 정책을 바꾼다", async ({ 
   await expect(panel).toContainText("넓히는 중");
   await expect.poll(() => number(page, "흙")).toBe(soil - 110);
 
-  await button(page, "운영").tap();
+  await button(page, /^운영/).tap();
   await page.getByRole("radio", { name: /번식 우선/ }).tap();
   await expect(button(page, "운영: 번식 우선")).toBeVisible();
   expect(world.seed).toBe(2024);
@@ -224,6 +224,10 @@ test("두 탭에서 열면 한쪽만 진행한다", async ({ page, context }) =>
   await other.getByRole("button", { name: "여기서 이어 하기" }).tap();
   await expect(other.locator(".frame")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("다른 탭에서 진행 중입니다")).toBeVisible();
+  // 다른 탭에서 멈춰 두었으면 되찾아도 멈춰 있다.
+  await other.getByRole("button", { name: "일시정지" }).tap();
+  await page.getByRole("button", { name: "여기서 이어 하기" }).tap();
+  await expect(page.getByRole("button", { name: "일시정지" })).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
   await other.close();
 });
 
@@ -308,4 +312,19 @@ test("멈춰 둔 왕국은 앱을 닫았다 열어도 멈춰 있고, 가려진 �
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await expect(page.getByRole("dialog", { name: "자리를 비운 동안", exact: true })).toContainText("분이 흘렀습니다", { timeout: 40_000 });
+});
+
+test("목표와 겨울 카드가 가로세로 어느 화면에서도 잘리지 않고, 겨울 카드는 운영을 연다", async ({ page }) => {
+  await startGrown(page, 15); // 첫 겨울 3분 전. 비축이 모자란다
+  for (const size of [{ width: 844, height: 390 }, { width: 667, height: 375 }, { width: 390, height: 844 }, { width: 360, height: 640 }]) {
+    await page.setViewportSize(size);
+    for (const name of [".goal", ".season"]) {
+      const card = page.locator(name);
+      const box = (await card.boundingBox())!;
+      expect(box.x + box.width, `${name} ${size.width}`).toBeLessThanOrEqual(size.width);
+      expect(await card.evaluate((e) => e.scrollWidth - e.clientWidth), `${name} ${size.width}`).toBeLessThanOrEqual(1);
+    }
+  }
+  await page.locator(".season").tap();
+  await expect(page.getByRole("radio", { name: /식량 우선/ })).toBeVisible();
 });

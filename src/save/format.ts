@@ -1,15 +1,17 @@
 import { Rng } from "../sim/core/rng";
+import type { GoalKind } from "../config/goals";
 import { LIFE } from "../config/life";
 import { Job } from "../sim/ants/ants";
 import { SPECIES } from "../config/species";
 import type { ColonyData } from "../sim/colony";
 import { Game } from "../sim/game";
 import { roomsFromPlan } from "../sim/rooms";
+import type { Entry } from "../sim/story";
 import { Grid } from "../sim/world/grid";
 import type { NestPlan } from "../sim/world/nest";
 import type { Features } from "../sim/world/world";
 
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 const LAYERS = ["terrain", "dug", "explored", "hardness", "moisture", "resource"] as const;
 type Layer = (typeof LAYERS)[number];
 
@@ -17,8 +19,8 @@ type Layer = (typeof LAYERS)[number];
  * 시드만이 아니라 생성된 지형 전체를 담는다.
  * 나중에 생성 규칙이 바뀌어도 기존 왕국의 땅이 달라지지 않는다.
  */
-export interface SaveV5 {
-  version: 5;
+export interface SaveV6 {
+  version: 6;
   savedAt: number;
   tick: number;
   rng: number;
@@ -41,7 +43,7 @@ const MIGRATIONS: Record<number, (old: unknown) => unknown> = {
   1: (old) => ({ ...(old as object), version: 2, colony: null }),
   // 버전 2의 일꾼은 먹지도 늙지도 않았고, 여왕과 새끼가 없었다.
   2: (old) => {
-    const save = old as { colony: OldColony | null; world: SaveV5["world"] };
+    const save = old as { colony: OldColony | null; world: SaveV6["world"] };
     if (!save.colony) return { ...save, version: 3 };
     const { entrance: _, ...c } = save.colony;
     const n = c.ants.count;
@@ -92,13 +94,13 @@ const MIGRATIONS: Record<number, (old: unknown) => unknown> = {
   },
   // 버전 4에는 목표, 계절, 기록, 이름이 없었다. 이미 이룬 목표는 보상 없이 건너뛴다.
   4: (old) => {
-    const save = old as { colony: ColonyV4 | null; world: SaveV5["world"]; tick: number };
+    const save = old as { colony: ColonyV4 | null; world: SaveV6["world"]; tick: number };
     if (!save.colony) return { ...save, version: 5 };
     const { stats, ...rest } = save.colony;
     const done = (rest.rooms?.list ?? []).filter((r) => r.state === "done");
     const met = [stats.hatched > 0, stats.dug > 0 && stats.gathered > 0, done.length > 0, rest.ants.count >= 50, done.some((r) => r.kind === "queen")];
     const first = met.indexOf(false);
-    const colony: ColonyData = {
+    const colony: ColonyV5 = {
       ...rest,
       goal: first < 0 ? met.length : first,
       season: { clock: 0, passed: 0, eaten: 0, died: 0, empty: false },
@@ -109,9 +111,50 @@ const MIGRATIONS: Record<number, (old: unknown) => unknown> = {
     };
     return { ...save, version: 5, colony };
   },
+  // 버전 5의 목표는 한 줄로 이어져 있었다. 키우기와 겨울로 나누고, 이미 받은 보상은 다시 주지 않는다.
+  5: (old) => {
+    const save = old as { colony: ColonyV5 | null };
+    if (!save.colony) return { ...save, version: 6 };
+    const { goal, season, journal, ...rest } = save.colony;
+    const count = (...ends: number[]) => ends.filter((end) => goal > end).length;
+    const colony: ColonyData = {
+      ...rest,
+      goals: {
+        // 개미 150마리 → 100마리, 땅 70% → 50%, 개미 350마리 → 250마리 목표로 이어진다.
+        growth: goal > 9 ? 10 : count(0, 1, 2, 3, 4, 6, 7),
+        winter: goal > 11 ? 7 + goal - 12 : goal > 10 ? 5 : goal > 8 ? 3 : goal > 5 ? 1 : 0,
+      },
+      season: { ...season, bounty: 0, lean: 0 },
+      journal: journal.map((e) => {
+        if (e.kind !== "goal") return e;
+        const [kind, need] = GOALS_V5[e.index] ?? (["winters", 10 + (e.index - 11) * 5] as const);
+        return { tick: e.tick, kind: "goal", goal: kind, need };
+      }),
+    };
+    return { ...save, version: 6, colony };
+  },
 };
-type ColonyV4 = Omit<ColonyData, "goal" | "season" | "journal" | "names" | "watched" | "stats"> & {
-  stats: Omit<ColonyData["stats"], "giftSoil" | "giftSpecial">;
+const GOALS_V5: readonly (readonly [GoalKind, number])[] = [
+  ["hatch", 1],
+  ["open", 1],
+  ["rooms", 1],
+  ["ants", 50],
+  ["queen", 1],
+  ["winters", 1],
+  ["ants", 150],
+  ["explore", 70],
+  ["winters", 3],
+  ["ants", 350],
+  ["winters", 5],
+  ["winters", 10],
+];
+type ColonyV5 = Omit<ColonyData, "goals" | "season" | "journal"> & {
+  goal: number;
+  season: Omit<ColonyData["season"], "bounty" | "lean">;
+  journal: (Exclude<Entry, { kind: "goal" }> | { tick: number; kind: "goal"; index: number })[];
+};
+type ColonyV4 = Omit<ColonyV5, "goal" | "season" | "journal" | "names" | "watched" | "stats"> & {
+  stats: Omit<ColonyV5["stats"], "giftSoil" | "giftSpecial">;
 };
 type ColonyV3 = Omit<ColonyV4, "rooms" | "policy" | "stats"> & {
   plan: NestPlan | null;
@@ -121,9 +164,9 @@ type ColonyV3 = Omit<ColonyV4, "rooms" | "policy" | "stats"> & {
 };
 type OldColony = Omit<ColonyV3, "queen" | "brood" | "nextBroodId" | "plan" | "built" | "ordered"> & { entrance: number[] };
 
-export function toSave(game: Game, savedAt: number): SaveV5 {
+export function toSave(game: Game, savedAt: number): SaveV6 {
   const { grid, seed, species, start, rocks, waters, roots, deposits } = game.world;
-  const layers = Object.fromEntries(LAYERS.map((k) => [k, grid[k]])) as SaveV5["world"]["layers"];
+  const layers = Object.fromEntries(LAYERS.map((k) => [k, grid[k]])) as SaveV6["world"]["layers"];
   const { width, height, surfaceY } = grid;
   return structuredClone({
     version: SAVE_VERSION,
@@ -144,7 +187,7 @@ export function fromSave(raw: unknown, migrations = MIGRATIONS): Game {
     if (!up) throw new Error(`버전 ${data.version} 저장 파일은 불러올 수 없습니다.`);
     data = up(data) as { version: number };
   }
-  const { world: w, rng, tick, colony } = data as SaveV5;
+  const { world: w, rng, tick, colony } = data as SaveV6;
   if (!w?.layers || !w.start) throw new Error("저장 파일이 손상되었습니다.");
   const grid = new Grid(w.width, w.height, w.surfaceY);
   for (const k of LAYERS) {

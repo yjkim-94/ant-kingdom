@@ -2,7 +2,7 @@ import { COLONY } from "../config/colony";
 import { LIFE } from "../config/life";
 import { BUILD, type BuildKind } from "../config/build";
 import { type ChamberKind, GROWTH } from "../config/nest";
-import { JOURNAL, NAMES, WATCH } from "../config/goals";
+import { type Goal, JOURNAL, NAMES, WATCH } from "../config/goals";
 import { POLICIES, type PolicyId } from "../config/policy";
 import { SEASON } from "../config/season";
 import { WORLD } from "../config/world";
@@ -13,7 +13,7 @@ import type { Rng } from "./core/rng";
 import { UNREACHABLE } from "./path/distanceField";
 import { Navigator } from "./path/navigator";
 import { type Room, Rooms, type RoomsData, roomsFromPlan } from "./rooms";
-import { type Entry, goalAt } from "./story";
+import { type Entry, type GoalsState, goalsAt } from "./story";
 import { type Task, TaskManager, type TaskType, type Wanted } from "./tasks/taskManager";
 import { createFood, type FoodSource } from "./world/food";
 import { designRoom, type NestPlan, planNest } from "./world/nest";
@@ -48,7 +48,8 @@ export type ColonyEvent =
   | ({ type: "revealed" } & Rect)
   | { type: "hatched"; first: boolean }
   | { type: "died"; starved: boolean; name?: string; trips: number }
-  | { type: "goal"; index: number }
+  | { type: "goal"; goal: Goal }
+  | { type: "hungry" }
   | { type: "season"; phase: "warn" | "winter" | "thaw"; nth: number }
   | { type: "built"; kind: ChamberKind; level: number };
 
@@ -74,8 +75,7 @@ export interface ColonyData {
   /** null이면 불러올 때 지금 땅에 맞춰 새로 설계한다. */
   rooms: RoomsData | null;
   policy: PolicyId;
-  /** 이루고 있는 목표의 번호 */
-  goal: number;
+  goals: GoalsState;
   season: SeasonState;
   journal: Entry[];
   names: Record<number, string>;
@@ -100,6 +100,9 @@ export interface SeasonState {
   died: number;
   /** 이번 겨울에 먹이가 바닥났는지 */
   empty: boolean;
+  /** 겨울을 어떻게 났는지에 따라 달라지는 봄의 남은 틱. 없으면 0 */
+  bounty: number;
+  lean: number;
 }
 export interface SeasonInfo {
   winter: boolean;
@@ -193,13 +196,15 @@ export class Colony {
   readonly options: ColonyOptions;
   readonly piles: Pile[];
   policy: PolicyId;
-  goal: number;
+  readonly goals: GoalsState;
   readonly season: SeasonState;
   readonly journal: Entry[];
   readonly names: Map<number, string>;
   readonly watched: Set<number>;
   /** 자리를 비운 동안. 계절이 멈춘다. 저장하지 않는다 */
   away = false;
+  /** 먹이가 바닥난 것을 알렸는지. 알림에만 쓰고 저장하지 않는다 */
+  private warned = false;
   /** 표시·짐·먹이·흙더미가 바뀔 때마다 증가한다. 화면이 다시 그릴 때를 안다. */
   revision = 0;
   private nextBroodId: number;
@@ -222,8 +227,8 @@ export class Colony {
       (options.plan ? roomsFromPlan(structuredClone(options.plan), options.plan.chambers.length) : roomsFromPlan(planNest(world, GROWTH.length)));
     this.rooms = new Rooms(world, this.nav, grid.index(start.x, start.y), rooms);
     this.policy = data?.policy ?? "balanced";
-    this.goal = data?.goal ?? 0;
-    this.season = { ...(data?.season ?? { clock: 0, passed: 0, eaten: 0, died: 0, empty: false }) };
+    this.goals = { ...(data?.goals ?? { growth: 0, winter: 0 }) };
+    this.season = { ...(data?.season ?? { clock: 0, passed: 0, eaten: 0, died: 0, empty: false, bounty: 0, lean: 0 }) };
     this.journal = structuredClone(data?.journal ?? [{ tick: 0, kind: "founded" }]);
     this.names = new Map(Object.entries(data?.names ?? {}).map(([id, name]) => [Number(id), name]));
     this.watched = new Set(data?.watched);
@@ -266,7 +271,7 @@ export class Colony {
       nextBroodId,
       rooms: rooms.data,
       policy: this.policy,
-      goal: this.goal,
+      goals: this.goals,
       season: this.season,
       journal: this.journal,
       names: Object.fromEntries(this.names),
@@ -491,7 +496,10 @@ export class Colony {
       }
     }
 
-    if (--queen.nextEgg > 0) return;
+    const { season } = this;
+    if (season.lean > 0) return; // 배고픈 봄에는 기운을 차릴 때까지 낳지 않는다
+    queen.nextEgg -= season.bounty > 0 ? SEASON.bounty.laying : 1;
+    if (queen.nextEgg > 0) return;
     const wanted = alone
       ? brood.length < (queen.laid < LIFE.first.count ? LIFE.first.count : 1)
       : !this.winter && // 겨울에는 알을 낳지 않는다
@@ -557,6 +565,8 @@ export class Colony {
   }
   private turnSeason(tick: number): void {
     const { season, stats } = this;
+    if (season.bounty > 0) season.bounty--;
+    if (season.lean > 0) season.lean--;
     // 자리를 비운 동안 새 겨울은 오지 않지만, 이미 온 겨울은 제때 끝난다.
     if (!SEASON.on || (this.away && !this.winter)) return;
     season.clock++;
@@ -572,16 +582,18 @@ export class Colony {
     if (season.clock >= SEASON.every + this.winterLength(nth)) {
       season.clock = 0;
       season.passed++;
+      if (season.empty) season.lean = SEASON.lean.ticks;
+      else season.bounty = SEASON.bounty.ticks;
       this.write(tick, { kind: "thaw", nth, eaten: stats.eaten - season.eaten, lost: stats.died - season.died, empty: season.empty });
       this.events.push({ type: "season", phase: "thaw", nth });
       this.revision++;
     }
   }
 
-  /** 지금 목표에서 이룬 양. 탐험은 퍼센트 */
-  goalProgress(): number {
+  /** 목표에서 이룬 양. 탐험은 퍼센트 */
+  goalProgress(goal: Goal): number {
     const { rooms, stats, ants, world } = this;
-    switch (goalAt(this.goal).kind) {
+    switch (goal.kind) {
       case "hatch":
         return Math.min(1, stats.hatched);
       case "open":
@@ -600,8 +612,17 @@ export class Colony {
     }
   }
   private checkGoal(tick: number): void {
-    const goal = goalAt(this.goal);
-    if (this.goalProgress() < goal.need) return;
+    const { growth, winter } = goalsAt(this.goals);
+    if (growth && this.goalProgress(growth) >= growth.need) {
+      this.goals.growth++;
+      this.reward(growth, tick);
+    }
+    if (this.goalProgress(winter) >= winter.need) {
+      this.goals.winter++;
+      this.reward(winter, tick);
+    }
+  }
+  private reward(goal: Goal, tick: number): void {
     const { grid, start } = this.world;
     // 받은 흙은 입구 옆 흙더미에 얹는다.
     const gate = this.rooms.mouth < 0 ? start.x : this.rooms.mouth % grid.width;
@@ -609,9 +630,8 @@ export class Colony {
     this.stock.special += goal.special;
     this.stats.giftSoil += goal.soil;
     this.stats.giftSpecial += goal.special;
-    this.write(tick, { kind: "goal", index: this.goal });
-    this.events.push({ type: "goal", index: this.goal });
-    this.goal++;
+    this.write(tick, { kind: "goal", goal: goal.kind, need: goal.need });
+    this.events.push({ type: "goal", goal });
     this.revision++;
   }
   private write(tick: number, entry: Entry extends infer E ? (E extends Entry ? Omit<E, "tick"> : never) : never): void {
@@ -746,6 +766,10 @@ export class Colony {
     this.stats.spentSpecial += special;
   }
 
+  /** 먹이가 바닥나 쉬던 개미까지 채집에 나설 때. 겨울에는 나가지 못한다 */
+  get hungry(): boolean {
+    return this.opened && !this.winter && this.stock.food < this.ants.count * COLONY.hungry.food;
+  }
   /** 폐기물방이 없는 큰 군체 */
   get dirty(): boolean {
     return this.ants.count > LIFE.dirty.workers && !this.rooms.has("waste");
@@ -790,7 +814,12 @@ export class Colony {
       if (ants.job[i] === Job.Dig) digging.push(this.tasks.get(ants.task[i]!)!.target);
     }
     // 작은 군체는 쉴 여유가 없다.
-    const limit = Math.max(Math.min(ants.count, 5), Math.ceil(ants.count * this.options.activeShare));
+    const limit = Math.max(Math.min(ants.count, 5), Math.ceil(ants.count * (this.hungry ? COLONY.hungry.activeShare : this.options.activeShare)));
+    if (!this.hungry) this.warned = false;
+    else if (this.stock.food === 0 && !this.warned && ants.count > 20) {
+      this.warned = true;
+      this.events.push({ type: "hungry" });
+    }
     const crew = Math.max(1, COLONY.dig.crew + POLICIES[this.policy].crew);
     const crowded = (cell: number) => {
       const x = cell % grid.width;

@@ -1,11 +1,11 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { GOALS, NAMES, WATCH } from "../src/config/goals";
+import { GROWTH, NAMES, WATCH, WINTERS } from "../src/config/goals";
 import { LIFE } from "../src/config/life";
 import { SEASON } from "../src/config/season";
 import { fromSave, toSave } from "../src/save/format";
 import { Job } from "../src/sim/ants/ants";
 import { Game } from "../src/sim/game";
-import { goalAt } from "../src/sim/story";
+import { goalsAt } from "../src/sim/story";
 import { run, violations } from "./helpers";
 
 /** 첫 겨울 직전의 왕국들 */
@@ -53,7 +53,7 @@ describe("겨울", () => {
     expect(foraging).toBe(0);
     expect(c.queen.laid).toBe(laid);
     expect(c.journal.findLast((e) => e.kind === "thaw")).toMatchObject({ nth: 1 });
-    run(g, 2400);
+    run(g, SEASON.lean.ticks + 2400);
     expect(c.queen.laid).toBeGreaterThan(laid);
   });
 
@@ -72,15 +72,54 @@ describe("겨울", () => {
   });
 });
 
+describe("봄", () => {
+  const spring = (food: number) => {
+    const g = load();
+    const c = g.colony;
+    c.stats.gathered += food - c.stock.food;
+    c.stock.food = food;
+    while (c.season.passed < 1) g.step();
+    const laid = c.queen.laid;
+    return { g, c, laid };
+  };
+  it("비축이 충분했으면 알을 빨리 낳고, 바닥났으면 한동안 낳지 않는다", () => {
+    const good = spring(2000);
+    expect(good.c.season).toMatchObject({ bounty: SEASON.bounty.ticks, lean: 0 });
+    const lean = spring(0);
+    expect(lean.c.season).toMatchObject({ bounty: 0, lean: SEASON.lean.ticks });
+    run(good.g, SEASON.lean.ticks - 1);
+    run(lean.g, SEASON.lean.ticks - 1);
+    expect(good.c.queen.laid).toBeGreaterThan(good.laid + 5);
+    expect(lean.c.queen.laid).toBe(lean.laid);
+    run(lean.g, 2400);
+    expect(lean.c.queen.laid).toBeGreaterThan(lean.laid);
+  });
+  it("먹이가 바닥나면 쉬던 개미까지 나서고 한 번만 알린다", () => {
+    const { g, c } = spring(0);
+    let most = 0;
+    let told = 0;
+    for (let k = 0; k < 600; k++) {
+      g.step();
+      told += g.takeEvents().filter((e) => e.type === "hungry").length;
+      let busy = 0;
+      for (let i = 0; i < c.ants.count; i++) if (c.ants.job[i] !== Job.Rest) busy++;
+      most = Math.max(most, busy / c.ants.count);
+    }
+    expect(most).toBeGreaterThan(0.6);
+    expect(told).toBe(1);
+  });
+});
+
 describe("목표", () => {
   it("차례로 이루고 보상을 받으며, 목록이 끝나도 다음 목표가 있다", () => {
     const g = load();
     const c = g.colony;
-    expect(c.goal).toBeGreaterThanOrEqual(4);
-    expect(c.stats.giftSoil).toBe(GOALS.slice(0, c.goal).reduce((n, x) => n + x.soil, 0));
-    expect(c.journal.filter((e) => e.kind === "goal").map((e) => e.kind === "goal" && e.index)).toEqual([...Array(c.goal).keys()]);
-    expect(goalAt(GOALS.length).need).toBe(15);
-    expect(goalAt(GOALS.length + 1).need).toBe(20);
+    expect(c.goals.growth).toBeGreaterThanOrEqual(4);
+    expect(c.stats.giftSoil).toBe(GROWTH.slice(0, c.goals.growth).reduce((n, x) => n + x.soil, 0));
+    expect(c.journal.filter((e) => e.kind === "goal").map((e) => e.kind === "goal" && e.goal)).toEqual(GROWTH.slice(0, c.goals.growth).map((x) => x.kind));
+    const far = (k: number) => goalsAt({ growth: GROWTH.length, winter: WINTERS.length + k });
+    expect(far(0).growth).toBeUndefined();
+    expect([far(0).winter.need, far(1).winter.need]).toEqual([15, 20]);
   });
 });
 
