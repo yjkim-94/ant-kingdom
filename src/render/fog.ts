@@ -38,7 +38,7 @@ export class FogView {
       }
     this.small = this.findSmall();
     this.paint(0, 0, grid.width, grid.height);
-    this.texture = Texture.from(canvas);
+    this.texture = Texture.from(canvas, true);
     this.view = new Sprite(this.texture);
     this.view.setSize(grid.width, grid.height);
   }

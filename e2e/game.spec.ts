@@ -215,3 +215,37 @@ test("오래 비웠다 돌아오면 그동안을 따라잡아 알려 준다", as
   await button(page, "확인").tap();
   expect(await page.locator('header [data-chip="시각"]').innerText()).not.toBe(clock);
 });
+
+test("두 탭에서 열면 한쪽만 진행한다", async ({ page, context }) => {
+  await startGrown(page, 2);
+  const other = await context.newPage();
+  await other.goto("/");
+  await expect(other.getByText("다른 탭에서 진행 중입니다")).toBeVisible();
+  await other.getByRole("button", { name: "여기서 이어 하기" }).tap();
+  await expect(other.locator(".frame")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("다른 탭에서 진행 중입니다")).toBeVisible();
+  await other.close();
+});
+
+test("진행 중에 저장 파일을 고르면 덮어쓰기 전에 묻고, 상단이 늘어도 화면이 잘리지 않는다", async ({ page }) => {
+  const game = await startGrown(page, 2);
+  await button(page, "일시정지").tap();
+  const before = await number(page, "개미");
+  const old = Game.create(7);
+  const buffer = Buffer.from(encodeSave(toSave(old, Date.now())));
+  await button(page, "설정").tap();
+  await page.getByLabel("저장 파일", { exact: true }).setInputFiles({ name: "옛날.json", mimeType: "application/json", buffer });
+  await expect(page.getByText("이 왕국을 불러올까요?")).toBeVisible();
+  await button(page, "취소").tap();
+  expect(await number(page, "개미")).toBe(before);
+  expect(game.colony.ants.count).toBe(before);
+
+  await page.addStyleTag({ content: "header { padding-bottom: 60px !important; }" });
+  await expect
+    .poll(async () => {
+      const stage = (await page.locator(".stage").boundingBox())!;
+      const canvas = (await page.locator(".stage canvas").boundingBox())!;
+      return Math.abs(stage.height - canvas.height);
+    })
+    .toBeLessThan(2);
+});

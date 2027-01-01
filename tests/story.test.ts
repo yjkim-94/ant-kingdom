@@ -110,6 +110,20 @@ describe("이름과 지켜보기", () => {
     expect(c.watched.has(watched!)).toBe(false);
   });
 
+  it("놓아준 개미는 바로 죽지 않고, 지켜보는 개미의 이름은 비지 않는다", () => {
+    const g = Game.create(4);
+    const c = g.colony;
+    while (c.stats.hatched < 6) g.step();
+    const [id] = c.watched;
+    const i = () => c.ants.indexOf(id!);
+    c.ants.age[i()] = c.ants.life[i()]! * 2;
+    c.rename(id!, "  ");
+    expect(c.names.get(id!)).toBe(`${id}번`);
+    c.watch(id!, false);
+    run(g, 200);
+    expect(i()).toBeGreaterThanOrEqual(0);
+  });
+
   it("이름은 다듬고, 지켜보기는 다섯까지다", () => {
     const g = load();
     const c = g.colony;

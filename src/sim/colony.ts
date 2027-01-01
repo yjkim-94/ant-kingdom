@@ -53,7 +53,7 @@ export type ColonyEvent =
   | { type: "built"; kind: ChamberKind; level: number };
 
 /** 방을 짓거나 넓힐 수 없는 이유 */
-export type Obstacle = "closed" | "unexplored" | "blocked" | "overlap" | "soil" | "special" | "busy" | "max" | "watch";
+export type Obstacle = "closed" | "unexplored" | "blocked" | "overlap" | "soil" | "special" | "busy" | "max" | "watch" | "queen";
 export interface Blueprint {
   cells: number[];
   path: number[];
@@ -554,7 +554,8 @@ export class Colony {
   }
   private turnSeason(tick: number): void {
     const { season, stats } = this;
-    if (!SEASON.on || this.away) return;
+    // 자리를 비운 동안 새 겨울은 오지 않지만, 이미 온 겨울은 제때 끝난다.
+    if (!SEASON.on || (this.away && !this.winter)) return;
     season.clock++;
     const nth = season.passed + 1;
     if (season.clock === SEASON.every - SEASON.warn) this.events.push({ type: "season", phase: "warn", nth });
@@ -587,7 +588,8 @@ export class Colony {
       case "ants":
         return ants.count;
       case "queen":
-        return rooms.has("queen") ? 1 : 0;
+        // 땅이 좁아 여왕방을 짓지 못하는 왕국은 이 목표에서 막히지 않게 넘어간다.
+        return rooms.has("queen") || !rooms.all.some((r) => r.kind === "queen") ? 1 : 0;
       case "winters":
         return this.season.passed;
       case "explore":
@@ -616,14 +618,21 @@ export class Colony {
 
   rename(id: number, name: string): void {
     if (this.ants.indexOf(id) < 0) return;
-    const clean = [...name.trim()].slice(0, WATCH.nameLength).join("");
+    const typed = [...name.trim()].slice(0, WATCH.nameLength).join("");
+    // 지켜보는 개미는 늘 부를 이름이 있어야 한다.
+    const clean = typed || (this.watched.has(id) ? `${id}번` : "");
     if (clean) this.names.set(id, clean);
     else this.names.delete(id);
   }
   /** 지켜보기를 켜거나 끈다. 이름이 없으면 번호로 부른다. 자리가 없으면 false */
   watch(id: number, on: boolean): boolean {
-    if (!on) return this.watched.delete(id);
-    if (this.ants.indexOf(id) < 0 || this.watched.size >= WATCH.max) return false;
+    const i = this.ants.indexOf(id);
+    if (!on) {
+      // 본래 수명을 넘긴 개미가 놓아주자마자 죽지 않게 작별할 시간을 준다.
+      if (i >= 0) this.ants.life[i] = Math.max(this.ants.life[i]!, this.ants.age[i]! + WATCH.farewell);
+      return this.watched.delete(id);
+    }
+    if (i < 0 || this.watched.size >= WATCH.max) return false;
     this.watched.add(id);
     if (!this.names.has(id)) this.names.set(id, `${id}번`);
     return true;
@@ -646,7 +655,9 @@ export class Colony {
         ? "closed"
         : overlap > cells.length * 0.15
           ? "overlap"
-          : cells.some((i) => !grid.explored[i])
+          : rooms.coversQueenPlan([...cells])
+            ? "queen"
+            : cells.some((i) => !grid.explored[i])
             ? "unexplored"
             : blocked > 6 || cells.length < 12
               ? "blocked"
@@ -680,7 +691,7 @@ export class Colony {
     const plan = designRoom(this.world, this.rooms.home, this.rooms.cells, this.occupied(r), { x: r.x, y: r.y, w, h });
     const cells = plan.cells.filter((i) => !own.has(i) && grid.canCarve(i % grid.width, Math.floor(i / grid.width)));
     const problem: Obstacle | undefined =
-      cells.length < 5 ? "blocked" : this.soil < cost.soil ? "soil" : this.stock.special < cost.special ? "special" : undefined;
+      cells.length < 5 ? "blocked" : this.rooms.coversQueenPlan(cells) ? "queen" : this.soil < cost.soil ? "soil" : this.stock.special < cost.special ? "special" : undefined;
     return { cells, path: [], cost, w, h, ...(problem ? { problem } : {}) };
   }
   expand(id: number): Obstacle | undefined {
@@ -746,8 +757,7 @@ export class Colony {
     const id = ants.id[i]!;
     const name = this.names.get(id);
     const trips = ants.trips[i]!;
-    const known = name !== undefined && this.watched.has(id);
-    if (known) this.write(tick, { kind: "lost", name, trips, starved });
+    if (name !== undefined) this.write(tick, { kind: "lost", name, trips, starved });
     this.names.delete(id);
     this.watched.delete(id);
     if (ants.task[i]) this.tasks.release(ants.task[i]!, ants.id[i]!);
@@ -755,7 +765,7 @@ export class Colony {
     this.lay(this.cellOf(i), Load.Waste, 1);
     this.stats.died++;
     if (starved) this.stats.starved++;
-    this.events.push({ type: "died", starved, trips, ...(known ? { name } : {}) });
+    this.events.push({ type: "died", starved, trips, ...(name === undefined ? {} : { name }) });
     if (starved && !this.journal.some((e) => e.kind === "famine" && tick - e.tick < 3600)) this.write(tick, { kind: "famine" });
     ants.remove(i);
   }
@@ -800,7 +810,7 @@ export class Colony {
           const c =
             Math.hypot(ants.x[i]! - tx, ants.y[i]! - ty) +
             ants.threshold[i]! * 25 +
-            Math.abs(ants.age[i]! / ants.life[i]! - suits) * LIFE.preferWeight;
+            Math.abs(ants.age[i]! / this.lifeOf(i) - suits) * LIFE.preferWeight;
           if (c < cost) {
             cost = c;
             best = k;

@@ -106,7 +106,7 @@ function bakeHusk(): Texture {
     c.strokeStyle = "#1d0f08";
     c.stroke();
   }
-  const t = Texture.from(canvas);
+  const t = Texture.from(canvas, true);
   t.source.autoGenerateMipmaps = true;
   t.source.updateMipmaps();
   return t;
@@ -199,7 +199,7 @@ function bakeFood(f: FoodSource): Texture {
       c.fill();
     }
   }
-  const t = Texture.from(canvas);
+  const t = Texture.from(canvas, true);
   t.source.autoGenerateMipmaps = true;
   t.source.updateMipmaps();
   return t;

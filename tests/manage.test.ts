@@ -85,6 +85,22 @@ describe("건설", () => {
     expect(toSave(g, 0)).toEqual(before);
   });
 
+  it("여왕방이 들어설 자리에는 지을 수 없고, 그래서 목표가 막히지 않는다", () => {
+    const g = Game.create(3);
+    const c = g.colony;
+    while (!c.opened) g.step();
+    const queen = c.rooms.all.find((r) => r.kind === "queen")!;
+    expect(queen.state).toBe("planned");
+    g.world.grid.explored.fill(1);
+    expect(c.blueprint("storage", queen.x, queen.y - 2).problem).toBe("queen");
+    expect(c.build("storage", queen.x, queen.y - 2)).toBe("queen");
+    expect(c.rooms.all).toContain(queen);
+    c.rooms.remove(queen);
+    c.goal = 4;
+    run(g, 40);
+    expect(c.goal).toBeGreaterThan(4);
+  });
+
   it("넓히면 단계가 오르고 용량이 늘며, 비용이 모자라면 거절한다", () => {
     const g = load();
     const c = g.colony;

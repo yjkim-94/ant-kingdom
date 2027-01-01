@@ -19,6 +19,7 @@ export const PROBLEMS: Record<Refusal | Obstacle, string> = {
   special: "특수 자원이 모자랍니다",
   busy: "공사가 끝난 뒤에 할 수 있습니다",
   max: "더 넓힐 수 없습니다",
+  queen: "여왕방이 들어설 자리입니다. 조금 옆에 지어 주세요",
   watch: "지켜보는 개미는 다섯까지입니다. 한 마리를 놓아주세요",
 };
 

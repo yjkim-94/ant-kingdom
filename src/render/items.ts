@@ -13,7 +13,7 @@ function bake(draw: (c: CanvasRenderingContext2D) => void): Texture {
   const c = canvas.getContext("2d")!;
   c.translate(PX / 2, PX / 2);
   draw(c);
-  const t = Texture.from(canvas);
+  const t = Texture.from(canvas, true);
   t.source.autoGenerateMipmaps = true;
   t.source.updateMipmaps();
   return t;

@@ -114,7 +114,7 @@ export class SurfaceView {
     canvas.height = this.H * S;
     const c = canvas.getContext("2d")!;
     c.scale(S, S);
-    const s = new Sprite(Texture.from(canvas));
+    const s = new Sprite(Texture.from(canvas, true));
     s.setSize(this.grid.width, this.H);
     return { s, c };
   }

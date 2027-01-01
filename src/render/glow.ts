@@ -19,7 +19,7 @@ export class GlowView {
     canvas.height = H * T;
     this.ctx = canvas.getContext("2d")!;
     this.image = this.ctx.createImageData(W * T, H * T);
-    this.view = new Sprite({ texture: Texture.from(canvas), blendMode: "add" });
+    this.view = new Sprite({ texture: Texture.from(canvas, true), blendMode: "add" });
     this.view.setSize(W, H);
   }
 

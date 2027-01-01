@@ -401,7 +401,8 @@ export function bakeParts(): Record<Part, Texture> {
 export { LEGS };
 
 function mipmapped(canvas: HTMLCanvasElement) {
-  const source = Texture.from(canvas).source;
+  // true: Pixi의 전역 보관함에 넣지 않는다. 화면을 다시 만들 때마다 그림이 쌓이지 않게 한다.
+  const source = Texture.from(canvas, true).source;
   source.autoGenerateMipmaps = true;
   source.style.mipmapFilter = "linear";
   source.updateMipmaps();

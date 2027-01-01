@@ -87,7 +87,7 @@ export class TerrainView {
       for (let cx = 0; cx * C < this.grid.width; cx++) {
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = SIZE;
-        const chunk = { cx, cy, ctx: canvas.getContext("2d")!, texture: Texture.from(canvas) };
+        const chunk = { cx, cy, ctx: canvas.getContext("2d")!, texture: Texture.from(canvas, true) };
         this.paint(chunk);
         this.chunks.push(chunk);
         const sprite = new Sprite(chunk.texture);

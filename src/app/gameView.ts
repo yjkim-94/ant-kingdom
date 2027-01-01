@@ -40,7 +40,7 @@ export class GameView {
       resolution: Math.min(M0.render.maxResolution, window.devicePixelRatio || 1),
     });
     host.appendChild(app.canvas);
-    return new GameView(app, game);
+    return new GameView(app, game, host);
   }
 
   readonly camera: Camera;
@@ -77,6 +77,7 @@ export class GameView {
   private constructor(
     private readonly app: Application,
     private readonly game: Game,
+    host: HTMLElement,
   ) {
     const { grid } = game.world;
     const stage = new Container();
@@ -99,6 +100,8 @@ export class GameView {
     this.camera.onTap = (x, y) => this.tap(x, y);
     this.camera.onPaint = (x, y) => game.send({ type: "mark", x: Math.floor(x), y: Math.floor(y), on: this.tool === "dig" });
     app.renderer.on("resize", this.onResize);
+    // 창 크기가 그대로여도 상단이 두 줄이 되면 화면 영역이 줄어든다.
+    this.watcher.observe(host);
     const { x, y } = queenStand(grid, game.colony.queen);
     this.camera.lookAt(x, y, Math.max(30, Math.min(58, app.canvas.clientWidth / 15)));
     this.raf = requestAnimationFrame(this.loop);
@@ -146,10 +149,12 @@ export class GameView {
 
   destroy(): void {
     cancelAnimationFrame(this.raf);
+    this.watcher.disconnect();
     this.app.renderer.off("resize", this.onResize);
     this.app.destroy({ removeView: true }, { children: true, texture: true, textureSource: true });
   }
 
+  private readonly watcher = new ResizeObserver(() => this.app.resize());
   private readonly onResize = () => this.camera.apply();
 
   private tap(x: number, y: number): void {

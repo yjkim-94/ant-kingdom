@@ -179,6 +179,18 @@ export class Rooms {
     return out;
   }
 
+  /** 앞으로 여왕방이 들어설 자리를 건드리는지. 이 계획은 하나뿐이라 지우지 않는다. */
+  coversQueenPlan(cells: readonly number[]): boolean {
+    const queen = this.data.list.find((r) => r.kind === "queen" && r.state === "planned");
+    if (!queen) return false;
+    const near = this.around(cells);
+    return queen.cells.some((i) => near.has(i));
+  }
+  private around(cells: readonly number[]): Set<number> {
+    const w = this.world.grid.width;
+    return new Set(cells.flatMap((i) => [i, i + 1, i - 1, i + w, i - w]));
+  }
+
   add(room: Omit<Room, "id">): Room {
     const r = { ...room, id: this.data.nextId++ };
     this.clearPlans(r.cells);
@@ -203,8 +215,7 @@ export class Rooms {
   /** 새로 정한 자리와 겹치는 앞으로의 계획을 지운다. 그 방으로 가던 통로는 다음 계획이 이어받는다. */
   private clearPlans(cells: number[]): void {
     const { grid } = this.world;
-    const w = grid.width;
-    const near = new Set(cells.flatMap((i) => [i, i + 1, i - 1, i + w, i - w]));
+    const near = this.around(cells);
     let path: number[] = [];
     const keep: Room[] = [];
     for (const r of this.data.list) {

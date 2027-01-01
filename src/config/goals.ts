@@ -33,6 +33,8 @@ export const WATCH = {
   /** 지켜보는 개미의 수명에 곱하는 값 */
   life: 3,
   nameLength: 8,
+  /** 놓아준 뒤 적어도 이만큼은 더 산다(틱) */
+  farewell: 2400,
 } as const;
 /** 왕국 기록에 남기는 수 */
 export const JOURNAL = 100;

@@ -8,6 +8,7 @@ import { decodeSave, encodeSave } from "../save/file";
 import { fromSave, toSave } from "../save/format";
 import { loadGame } from "../save/load";
 import { catchUp, offlineTicks, type Report } from "../save/offline";
+import { claim } from "../save/claim";
 import { clearSaves, writeSave } from "../save/store";
 import { type Command, Game } from "../sim/game";
 import { AntPanel } from "./AntPanel";
@@ -44,6 +45,8 @@ type Phase =
   | { at: "start" }
   | { at: "away"; share: number }
   | { at: "play" }
+  /** 다른 탭에서 열려 있다. 두 탭이 서로의 저장본을 덮어쓰지 않게 한쪽만 진행한다. */
+  | { at: "elsewhere" }
   /** 저장본을 읽지 못했다. 덮어쓰지 않도록 게임을 시작하지 않는다. */
   | { at: "broken"; reason: string };
 
@@ -63,9 +66,11 @@ export function GameScreen() {
   const [speed, setSpeed] = useState(1);
   const [selected, setSelected] = useState<Selected>();
   const [ghost, setGhost] = useState<Ghost>();
-  const [sheet, setSheet] = useState<"policy" | "settings" | "restart" | "story">();
+  const [sheet, setSheet] = useState<"policy" | "settings" | "restart" | "story" | "import">();
   const [report, setReport] = useState<Report>();
   const skip = useRef(false);
+  /** 화면을 다시 만들어도 이어지는 배속 */
+  const speedNow = useRef(1);
 
   const begin = useCallback((g: Game, words: string) => {
     setGame(g);
@@ -88,20 +93,26 @@ export function GameScreen() {
     [begin],
   );
 
-  useEffect(() => {
-    let alive = true;
-    loadGame().then(
+  const enter = useCallback(
+    async (steal: boolean) => {
+      const mine = await claim(steal, () => {
+        setGame(undefined);
+        setPhase({ at: "elsewhere" });
+      });
+      if (!mine) return setPhase({ at: "elsewhere" });
+      await loadGame().then(
       (found) => {
-        if (!alive) return;
         if (!found) return setPhase({ at: "start" });
         void resume(found.game, Date.now() - found.savedAt, found.recovered ? "최신 저장본을 읽지 못해 조금 전 저장본으로 이어 합니다" : "");
       },
-      (e) => alive && setPhase({ at: "broken", reason: errorText(e) }),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [resume]);
+      (e) => setPhase({ at: "broken", reason: errorText(e) }),
+      );
+    },
+    [resume],
+  );
+  useEffect(() => {
+    void enter(false);
+  }, [enter]);
 
   const save = useCallback(async () => {
     if (!game) return;
@@ -115,7 +126,8 @@ export function GameScreen() {
   // 군체는 쉬지 않고 바뀌므로 일정한 간격으로 저장한다.
   useEffect(() => {
     void save();
-    const timer = setInterval(save, SAVE_EVERY);
+    // 가려진 동안에는 시뮬레이션이 멈춘다. 그때 저장하면 비운 시간이 사라지므로 건너뛴다.
+    const timer = setInterval(() => !document.hidden && void save(), SAVE_EVERY);
     return () => clearInterval(timer);
   }, [save]);
   // 화면을 벗어날 때 저장하고, 오래 비웠다 돌아오면 그동안을 따라잡는다.
@@ -126,7 +138,7 @@ export function GameScreen() {
       if (document.hidden) {
         left = Date.now();
         void save();
-      } else if (left && offlineTicks(Date.now() - left) > 0) void resume(game, Date.now() - left, "");
+      } else if (left && speedNow.current > 0 && offlineTicks(Date.now() - left) > 0) void resume(game, Date.now() - left, "");
     };
     document.addEventListener("visibilitychange", onChange);
     return () => document.removeEventListener("visibilitychange", onChange);
@@ -162,6 +174,7 @@ export function GameScreen() {
           setGhost(plan);
           setBeat((n) => n + 1);
         };
+        v.setSpeed(speedNow.current);
         setView(v);
       },
       (e) => setNote(`화면을 시작하지 못했습니다: ${errorText(e)}`),
@@ -174,7 +187,6 @@ export function GameScreen() {
       setSelected(undefined);
       setGhost(undefined);
       setTool("look");
-      setSpeed(1);
     };
   }, [game]);
 
@@ -200,6 +212,7 @@ export function GameScreen() {
   };
   const pickSpeed = (n: number) => {
     setSpeed(n);
+    speedNow.current = n;
     view?.setSpeed(n);
   };
   const close = () => {
@@ -210,6 +223,8 @@ export function GameScreen() {
     void navigator.storage?.persist?.(); // 브라우저가 저장본을 함부로 지우지 않게 부탁한다
     await clearSaves().catch(() => {});
     setReport(undefined);
+    setSpeed(1);
+    speedNow.current = 1;
     begin(Game.create(newSeed(), species), "여왕이 첫 알을 낳습니다. 잠시 지켜보세요");
   };
   const restart = () => {
@@ -218,9 +233,16 @@ export function GameScreen() {
     setStatus("");
     setPhase({ at: "start" });
   };
+  const incoming = useRef<Game>(undefined);
   const importFile = async (file: File) => {
     try {
       const g = fromSave(decodeSave(await file.text()));
+      if (game) {
+        // 지금 왕국을 덮어쓰게 되므로 먼저 묻는다.
+        incoming.current = g;
+        setSheet("import");
+        return;
+      }
       setReport(undefined);
       begin(g, "저장 파일의 왕국을 불러왔습니다");
     } catch (e) {
@@ -251,8 +273,11 @@ export function GameScreen() {
 
   return (
     <main
-      onPointerDown={() => sound.wake()}
-      onClick={(e) => (e.target as Element).closest("button") && sound.play("tap")}
+      onPointerUp={() => sound.wake()}
+      onClick={(e) => {
+        sound.wake();
+        if ((e.target as Element).closest("button")) sound.play("tap");
+      }}
     >
       <div className={phase.at === "play" ? "stage" : "stage cover"} ref={host} />
       <header>
@@ -351,6 +376,16 @@ export function GameScreen() {
           </button>
         </Sheet>
       )}
+      {phase.at === "elsewhere" && (
+        <Sheet title="다른 탭에서 진행 중입니다">
+          <p>한 왕국을 두 곳에서 열면 진행이 서로 덮어써질 수 있어 한 곳에서만 이어 합니다.</p>
+          <div className="row">
+            <button className="go" onClick={() => void enter(true)}>
+              여기서 이어 하기
+            </button>
+          </div>
+        </Sheet>
+      )}
       {phase.at === "broken" && (
         <Sheet title="저장한 왕국을 불러오지 못했습니다">
           <p>{phase.reason} 저장본은 그대로 두었습니다. 새로 시작하면 지워집니다.</p>
@@ -407,6 +442,25 @@ export function GameScreen() {
             {canDownload && <button onClick={exportFile}>저장 파일 내보내기</button>}
             <ImportButton onImport={importFile} />
             <button onClick={() => setSheet("restart")}>새 왕국</button>
+          </div>
+        </Sheet>
+      )}
+      {sheet === "import" && incoming.current && (
+        <Sheet title="이 왕국을 불러올까요?" onClose={() => setSheet(undefined)}>
+          <p>
+            {clockText(incoming.current.tick)}, 개미 {incoming.current.colony.ants.count}마리의 왕국입니다. 지금 왕국은 지워지고 되돌릴 수 없습니다.
+          </p>
+          <div className="row">
+            <button
+              className="go"
+              onClick={() => {
+                setReport(undefined);
+                begin(incoming.current!, "저장 파일의 왕국을 불러왔습니다");
+              }}
+            >
+              불러오기
+            </button>
+            <button onClick={() => setSheet(undefined)}>취소</button>
           </div>
         </Sheet>
       )}

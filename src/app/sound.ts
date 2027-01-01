@@ -43,7 +43,8 @@ class Sound {
     if (!this.on) return;
     try {
       this.ctx ??= new AudioContext();
-      if (this.ctx.state === "suspended") void this.ctx.resume().catch(() => {});
+      // iOS는 전화 등으로 끊기면 "interrupted"가 된다.
+      if (this.ctx.state !== "running") void this.ctx.resume().catch(() => {});
     } catch {
       // 소리를 낼 수 없는 기기
     }

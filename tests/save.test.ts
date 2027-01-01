@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TIME } from "../src/config/build";
+import { SEASON } from "../src/config/season";
 import { decodeSave, encodeSave } from "../src/save/file";
 import { fromSave, toSave } from "../src/save/format";
 import { catchUp, offlineTicks } from "../src/save/offline";
@@ -34,6 +35,18 @@ describe("자리를 비운 동안", () => {
     expect(away.tick).toBeGreaterThan(4000);
   });
 });
+
+it("겨울에 끄고 나가도 그 겨울은 제때 끝나 군체가 살아남는다", async () => {
+  const g = Game.create(2);
+  run(g, SEASON.every + 1200);
+  const { colony } = g;
+  expect(colony.winter).toBe(true);
+  const before = colony.ants.count;
+  await catchUp(g, offlineTicks(6 * 3_600_000), () => {}, () => false);
+  expect(colony.winter).toBe(false);
+  expect(colony.season.passed).toBe(1);
+  expect(colony.ants.count).toBeGreaterThan(before);
+}, 30_000);
 
 it("배속이 달라도 같은 게임 시간의 결과가 같다", () => {
   const play = (speed: number) => {
