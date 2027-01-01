@@ -1,5 +1,8 @@
 import { TIME } from "../config/build";
 import { ROOM_NAMES } from "../config/names";
+import type { Cue } from "../app/sound";
+import type { Goal } from "../config/goals";
+import { type Entry, goalAt } from "../sim/story";
 import type { Obstacle } from "../sim/colony";
 import type { GameEvent, Refusal } from "../sim/game";
 
@@ -16,25 +19,91 @@ export const PROBLEMS: Record<Refusal | Obstacle, string> = {
   special: "특수 자원이 모자랍니다",
   busy: "공사가 끝난 뒤에 할 수 있습니다",
   max: "더 넓힐 수 없습니다",
+  watch: "지켜보는 개미는 다섯까지입니다. 한 마리를 놓아주세요",
 };
 
-/** 알릴 만한 일의 문구. 없으면 undefined */
-export function tell(e: GameEvent): string | undefined {
+/** 받침에 따라 맞는 조사를 붙인다. */
+export function josa(word: string, withFinal: string, without: string): string {
+  const code = word.charCodeAt(word.length - 1) - 0xac00;
+  return word + (code >= 0 && code < 11172 && code % 28 ? withFinal : without);
+}
+
+/** 알릴 만한 일의 문구와 소리. 없으면 undefined */
+export function tell(e: GameEvent): { text?: string; cue: Cue } | undefined {
   switch (e.type) {
     case "refused":
-      return PROBLEMS[e.reason];
+      return { text: PROBLEMS[e.reason], cue: "warn" };
     case "dug":
-      return e.found ? "묻혀 있던 특수 자원을 찾았습니다" : undefined;
-    case "built":
-      return e.level > 1 ? `${ROOM_NAMES[e.kind]}을 ${e.level}단계로 넓혔습니다` : `${ROOM_NAMES[e.kind]}을 완성했습니다`;
+      return e.found ? { cue: "found" } : undefined; // 글은 모아서 한 번에 알린다
+    case "built": {
+      const name = ROOM_NAMES[e.kind];
+      return { text: e.level > 1 ? `${josa(name, "을", "를")} ${e.level}단계로 넓혔습니다` : `${josa(name, "이", "가")} 완성되었습니다`, cue: "done" };
+    }
     case "hatched":
-      return e.first ? "첫 일꾼이 태어났습니다. 곧 지표로 나갈 입구를 뚫습니다" : undefined;
+      return e.first ? { text: "첫 일꾼이 태어났습니다. 곧 지표로 나갈 입구를 뚫습니다", cue: "done" } : { cue: "hatch" };
     case "died":
-      return e.starved ? "먹이가 모자라 일꾼이 굶어 죽었습니다" : undefined;
+      if (e.name) return { text: `${josa(e.name, "이", "가")} ${e.starved ? "굶주려" : "나이 들어"} 세상을 떠났습니다. 짐을 ${e.trips}번 날랐습니다`, cue: "sad" };
+      return e.starved ? { text: "먹이가 모자라 일꾼이 굶어 죽었습니다", cue: "warn" } : undefined;
+    case "goal":
+      return { text: `목표를 이뤘습니다: ${goalText(goalAt(e.index))} (${rewardText(goalAt(e.index))})`, cue: "done" };
+    case "season":
+      if (e.phase === "warn") return { text: "곧 겨울입니다. 채집이 멈추니 먹이를 비축하세요", cue: "warn" };
+      if (e.phase === "winter") return { text: "겨울이 왔습니다. 저장한 먹이로 버팁니다", cue: "winter" };
+      return { text: `${nth(e.nth)} 겨울을 넘겼습니다`, cue: "thaw" };
     default:
       return undefined;
   }
 }
+
+const ORDER = ["첫", "두", "세", "네", "다섯"];
+export const nth = (n: number) => (n <= 5 ? `${ORDER[n - 1]} 번째` : `${n}번째`).replace("첫 번째", "첫");
+
+export function goalText({ kind, need }: Goal): string {
+  switch (kind) {
+    case "hatch":
+      return "첫 일꾼 태어나기";
+    case "open":
+      return "지표로 입구 뚫기";
+    case "rooms":
+      return "첫 방 완성하기";
+    case "ants":
+      return `개미 ${need}마리`;
+    case "queen":
+      return "여왕방 완성하기";
+    case "winters":
+      return need === 1 ? "첫 겨울 넘기기" : `겨울 ${need}번 넘기기`;
+    case "explore":
+      return `땅 ${need}% 탐험`;
+  }
+}
+export const rewardText = ({ soil, special }: Goal) => [soil && `흙 ${soil}`, special && `특수 자원 ${special}`].filter(Boolean).join(", ");
+
+/** 기록 한 줄 */
+export function entryText(e: Entry): string {
+  switch (e.kind) {
+    case "founded":
+      return "여왕이 땅속에 자리를 잡았다";
+    case "hatched":
+      return `첫 일꾼 ${josa(e.name, "이", "가")} 태어났다`;
+    case "opened":
+      return "지표로 나가는 입구가 뚫렸다";
+    case "built":
+      return e.level > 1 ? `${josa(ROOM_NAMES[e.room], "을", "를")} ${e.level}단계로 넓혔다` : `${josa(ROOM_NAMES[e.room], "을", "를")} 지었다`;
+    case "found":
+      return `특수 자원을 ${e.count}개 찾았다`;
+    case "goal":
+      return `목표 달성: ${goalText(goalAt(e.index))}`;
+    case "winter":
+      return `${nth(e.nth)} 겨울이 왔다`;
+    case "thaw":
+      return `${nth(e.nth)} 겨울을 넘겼다. 먹이 ${e.eaten}을 쓰고 ${e.lost}마리를 떠나보냈다${e.empty ? ". 저장실이 텅 비었다" : ""}`;
+    case "lost":
+      return `${josa(e.name, "이", "가")} ${e.starved ? "굶주려" : "나이 들어"} 떠났다. 짐을 ${e.trips}번 날랐다`;
+    case "famine":
+      return "먹이가 떨어져 굶어 죽는 일꾼이 나왔다";
+  }
+}
+export const timeText = (ticks: number) => `${Math.floor(ticks / 1200)}:${String(Math.floor((ticks % 1200) / 20)).padStart(2, "0")}`;
 
 /** 게임 속 날짜와 시각 */
 export function clockText(tick: number): string {

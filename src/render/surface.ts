@@ -1,4 +1,4 @@
-import { Sprite, Texture } from "pixi.js";
+import { Container, Graphics, Sprite, Texture } from "pixi.js";
 import type { Colony } from "../sim/colony";
 import type { Grid } from "../sim/world/grid";
 import { scatter } from "./scenery";
@@ -14,6 +14,10 @@ export class SurfaceView {
   readonly mound: Sprite;
   /** 흙더미 앞의 풀 */
   readonly front: Sprite;
+  /** 겨울의 눈. 풀과 흙더미 앞에 그린다 */
+  readonly snow = new Container();
+  private readonly flakes: Graphics[] = [];
+  private cold = 0;
   private readonly moundCtx: Ctx;
   private readonly frontCtx: Ctx;
   private readonly H: number;
@@ -35,7 +39,51 @@ export class SurfaceView {
     const front = this.layer();
     this.front = front.s;
     this.frontCtx = front.c;
+    const cover = this.layer();
+    this.drawSnow(cover.c);
+    this.snow.addChild(cover.s);
+    for (let k = 0; k < 90; k++) {
+      const r = 0.06 + scatter(k, 60) * 0.11;
+      this.flakes.push(this.snow.addChild(new Graphics().circle(0, 0, r).fill({ color: 0xffffff, alpha: 0.9 })));
+    }
+    this.snow.alpha = 0;
     this.update(1e9);
+  }
+
+  /** 계절을 서서히 바꾸고 눈송이를 움직인다. */
+  weather(winter: boolean, pictureMs: number): void {
+    this.cold += ((winter ? 1 : 0) - this.cold) * 0.02;
+    this.snow.alpha = this.cold < 0.01 ? 0 : this.cold;
+    this.snow.visible = this.snow.alpha > 0;
+    if (!this.snow.visible) return;
+    const w = this.grid.width;
+    const floor = this.grid.surfaceY;
+    this.flakes.forEach((f, k) => {
+      const t = pictureMs / 1000;
+      f.y = ((scatter(k, 61) * 12 + t * (0.9 + scatter(k, 62) * 0.9)) % (floor + 2)) - 2;
+      f.x = (((scatter(k, 63) * w + Math.sin(t * 0.7 + k) * 0.8 + t * 0.35) % w) + w) % w;
+    });
+  }
+
+  private drawSnow(c: Ctx): void {
+    const { grid } = this;
+    const y = grid.surfaceY;
+    // 차가운 하늘빛
+    const g = c.createLinearGradient(0, 0, 0, y);
+    g.addColorStop(0, "#8fa9c2d0");
+    g.addColorStop(1, "#dfeaf3b0");
+    c.fillStyle = g;
+    c.fillRect(0, 0, grid.width, y);
+    // 지표에 쌓인 눈
+    for (const [color, lift, seed] of [["#b9cbdc", 0.02, 64], ["#f4f9fd", 0.16, 65]] as const) {
+      c.fillStyle = color;
+      for (let i = 0; i < 260; i++) {
+        const x = (i / 260) * grid.width;
+        c.beginPath();
+        c.ellipse(x, y + 0.34 - lift, 0.62, 0.3 + scatter(i, seed) * 0.34, 0, 0, 7);
+        c.fill();
+      }
+    }
   }
 
   /** 입구가 뚫리거나 흙이 쌓이면 다시 그린다. 흙은 자주 쌓이므로 0.6초에 한 번만 본다. */

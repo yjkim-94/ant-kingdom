@@ -139,7 +139,7 @@ test("굴 파기로 칠해도 화면이 움직이지 않고, 개미를 누르면
     await page.touchscreen.tap(p.x, p.y);
     await page.waitForTimeout(120);
   }
-  await expect(panel).toContainText(/일꾼 \d+번/);
+  await expect(panel).toContainText("지금");
   await expect(panel).toContainText("목적지");
   await panel.getByRole("button", { name: "닫기" }).tap();
   await expect(panel).toBeHidden();

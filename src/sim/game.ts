@@ -15,7 +15,9 @@ export type Command =
   | { type: "assign"; room: number; kind: BuildKind }
   | { type: "focus"; room: number; on: boolean }
   | { type: "cancel"; room: number }
-  | { type: "policy"; policy: PolicyId };
+  | { type: "policy"; policy: PolicyId }
+  | { type: "name"; ant: number; name: string }
+  | { type: "watch"; ant: number; on: boolean };
 export type Refusal = "unexplored" | "rock" | "root" | "water" | "edge";
 export type GameEvent = ColonyEvent | { type: "refused"; reason: Refusal | Obstacle };
 
@@ -78,6 +80,11 @@ export class Game {
         return colony.focusRoom(c.room, c.on);
       case "cancel":
         return colony.cancelRoom(c.room);
+      case "name":
+        return colony.rename(c.ant, c.name);
+      case "watch":
+        if (!colony.watch(c.ant, c.on) && c.on) problem = "watch";
+        break;
       case "policy":
         colony.policy = c.policy;
         colony.revision++;

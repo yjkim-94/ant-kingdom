@@ -1,4 +1,6 @@
+import { NextGoals } from "./GoalCard";
 import { Icon } from "./Icon";
+import { clockText, entryText } from "./words";
 import { type ReactNode, useRef, useState } from "react";
 import { POLICIES, type PolicyId } from "../config/policy";
 import { SPECIES } from "../config/species";
@@ -105,5 +107,41 @@ export function ImportButton({ onImport }: { onImport: (file: File) => void }) {
         }}
       />
     </>
+  );
+}
+
+/** 목표, 지켜보는 개미, 왕국 기록 */
+export function StorySheet({ colony, onFollow, onClose }: { colony: Colony; onFollow: (id: number) => void; onClose: () => void }) {
+  const { journal, watched, names, ants } = colony;
+  return (
+    <Sheet title="왕국 이야기" onClose={onClose}>
+      <h2>목표</h2>
+      <NextGoals colony={colony} />
+      {watched.size > 0 && (
+        <>
+          <h2>지켜보는 개미</h2>
+          <div className="row names">
+            {[...watched].map((id) => (
+              <button key={id} onClick={() => onFollow(id)}>
+                <Icon name="star" size={15} /> {names.get(id)}
+                <small>{ants.trips[ants.indexOf(id)]}번 나름</small>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      <h2>기록</h2>
+      <ul className="journal">
+        {journal
+          .slice(-60)
+          .reverse()
+          .map((e, k) => (
+            <li key={journal.length - k}>
+              <time>{clockText(e.tick)}</time>
+              {entryText(e)}
+            </li>
+          ))}
+      </ul>
+    </Sheet>
   );
 }

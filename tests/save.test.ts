@@ -22,7 +22,12 @@ describe("자리를 비운 동안", () => {
     const away = Game.create(6);
     run(away, 1000);
     const report = await catchUp(away, 3000, () => {}, () => false);
+    // 계절만은 자리를 비운 동안 멈춘다.
+    expect(away.colony.season.clock).toBe(1000);
+    expect(watched.colony.season.clock).toBe(4000);
+    away.colony.season.clock = 4000;
     expect(toSave(away, 0)).toEqual(toSave(watched, 0));
+    expect(report.born).toBe(away.colony.stats.hatched);
     expect(report.ants).toBe(away.colony.ants.count);
     let calls = 0;
     await catchUp(away, 1e9, () => {}, () => ++calls > 2);

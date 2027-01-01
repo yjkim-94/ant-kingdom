@@ -14,6 +14,8 @@ export interface Report {
   ants: number;
   food: number;
   rooms: number;
+  born: number;
+  lost: number;
 }
 
 /**
@@ -22,7 +24,9 @@ export interface Report {
  */
 export async function catchUp(game: Game, ticks: number, onProgress: (share: number) => void, stop: () => boolean): Promise<Report> {
   const { colony } = game;
-  const before = { ants: colony.ants.count, food: colony.stock.food, rooms: colony.rooms.done.length };
+  const before = { ants: colony.ants.count, food: colony.stock.food, rooms: colony.rooms.done.length, born: colony.stats.hatched, lost: colony.stats.died };
+  // 준비할 수 없는 동안 겨울이 지나가 버리지 않게 계절을 멈춘다.
+  colony.away = true;
   let done = 0;
   while (done < ticks && !stop()) {
     const until = performance.now() + 24;
@@ -34,10 +38,13 @@ export async function catchUp(game: Game, ticks: number, onProgress: (share: num
     onProgress(done / ticks);
     await new Promise((r) => setTimeout(r));
   }
+  colony.away = false;
   return {
     minutes: done / M0.tickRate / 60,
     ants: colony.ants.count - before.ants,
     food: colony.stock.food - before.food,
     rooms: colony.rooms.done.length - before.rooms,
+    born: colony.stats.hatched - before.born,
+    lost: colony.stats.died - before.lost,
   };
 }

@@ -11,11 +11,14 @@ import { catchUp, offlineTicks, type Report } from "../save/offline";
 import { clearSaves, writeSave } from "../save/store";
 import { type Command, Game } from "../sim/game";
 import { AntPanel } from "./AntPanel";
+import { sound } from "../app/sound";
+import { GoalCard } from "./GoalCard";
 import { Icon, type IconName } from "./Icon";
 import { Minimap } from "./Minimap";
 import { RoomPanel } from "./RoomPanel";
-import { ImportButton, PolicySheet, Sheet, StartScreen } from "./Sheets";
-import { clockText, errorText, PROBLEMS, tell } from "./words";
+import { ImportButton, PolicySheet, Sheet, StartScreen, StorySheet } from "./Sheets";
+import { goalAt } from "../sim/story";
+import { clockText, errorText, goalText, PROBLEMS, tell } from "./words";
 
 const SAVE_EVERY = 5000;
 const HINTS: Record<Tool, string> = {
@@ -60,7 +63,7 @@ export function GameScreen() {
   const [speed, setSpeed] = useState(1);
   const [selected, setSelected] = useState<Selected>();
   const [ghost, setGhost] = useState<Ghost>();
-  const [sheet, setSheet] = useState<"policy" | "settings" | "restart">();
+  const [sheet, setSheet] = useState<"policy" | "settings" | "restart" | "story">();
   const [report, setReport] = useState<Report>();
   const skip = useRef(false);
 
@@ -133,13 +136,25 @@ export function GameScreen() {
     if (!game) return;
     let live: GameView | undefined;
     let alive = true;
+    let finds = 0;
+    let findTimer: ReturnType<typeof setTimeout> | undefined;
     GameView.create(host.current!, game).then(
       (v) => {
         if (!alive) return v.destroy();
         live = v;
         v.onEvent = (e) => {
-          const words = tell(e);
-          if (words) setNote(words);
+          const said = tell(e);
+          if (said) sound.play(said.cue);
+          if (said?.text) setNote(said.text);
+          if (e.type === "dug" && e.found) {
+            // 잇달아 나오는 발견은 모아서 한 번에 알린다.
+            finds++;
+            clearTimeout(findTimer);
+            findTimer = setTimeout(() => {
+              setNote(`묻혀 있던 특수 자원을 ${finds}개 찾았습니다`);
+              finds = 0;
+            }, 1500);
+          }
           if (e.type === "dug" || e.type === "revealed") setVersion((n) => n + 1);
         };
         v.onUpdate = (what, plan) => {
@@ -153,6 +168,7 @@ export function GameScreen() {
     );
     return () => {
       alive = false;
+      clearTimeout(findTimer);
       live?.destroy();
       setView(undefined);
       setSelected(undefined);
@@ -169,7 +185,13 @@ export function GameScreen() {
     return () => clearTimeout(timer);
   }, [note, tool]);
 
-  const send = (c: Command) => game?.send(c);
+  const send = (c: Command) => {
+    game?.send(c);
+    // 고른 것이 받아들여졌음을 바로 알린다.
+    if (c.type === "policy") setNote(`${POLICIES[c.policy].name}: ${POLICIES[c.policy].about}`);
+    if (c.type === "expand") setNote("넓히기를 시작합니다");
+    if (c.type === "cancel") setNote("공사를 그만두었습니다");
+  };
   const pickTool = (t: Tool, k = kind) => {
     setTool(t);
     setKind(k);
@@ -228,7 +250,10 @@ export function GameScreen() {
   );
 
   return (
-    <main>
+    <main
+      onPointerDown={() => sound.wake()}
+      onClick={(e) => (e.target as Element).closest("button") && sound.play("tap")}
+    >
       <div className={phase.at === "play" ? "stage" : "stage cover"} ref={host} />
       <header>
         {colony && (
@@ -255,8 +280,10 @@ export function GameScreen() {
 
       {colony && <div className="extras">{extras}</div>}
       {view && game && <Minimap game={game} view={view} version={version} />}
-      {selected && "ant" in selected && <AntPanel ant={selected.ant} onClose={close} />}
+      {selected && "ant" in selected && <AntPanel key={selected.ant.id} ant={selected.ant} send={send} onClose={close} />}
       {selected && "room" in selected && <RoomPanel room={selected.room} send={send} onClose={close} />}
+
+      {colony && <GoalCard colony={colony} onOpen={() => setSheet("story")} />}
 
       <div className="bottom">
         {note && !ghost && <p className="hint">{note}</p>}
@@ -337,22 +364,46 @@ export function GameScreen() {
         <Sheet title="자리를 비운 동안" onClose={() => setReport(undefined)}>
           <p>왕국의 시간으로 {Math.round(report.minutes)}분이 흘렀습니다.</p>
           <ul>
-            <li>개미 {signed(report.ants)}마리</li>
+            <li>
+              개미 {signed(report.ants)}마리 (태어남 {report.born}, 떠남 {report.lost})
+            </li>
             <li>먹이 {signed(report.food)}</li>
             {report.rooms > 0 && <li>새로 완성한 방 {report.rooms}개</li>}
           </ul>
+          {colony && <p>다음 목표: {goalText(goalAt(colony.goal))}</p>}
           <button className="go" onClick={() => setReport(undefined)}>
             확인
           </button>
         </Sheet>
       )}
       {sheet === "policy" && colony && <PolicySheet colony={colony} onPick={(policy) => send({ type: "policy", policy })} onClose={() => setSheet(undefined)} />}
+      {sheet === "story" && colony && (
+        <StorySheet
+          colony={colony}
+          onFollow={(id) => {
+            setSheet(undefined);
+            setTool("look");
+            view?.follow(id);
+          }}
+          onClose={() => setSheet(undefined)}
+        />
+      )}
       {sheet === "settings" && game && (
         <Sheet title="설정" onClose={() => setSheet(undefined)}>
           <p>
             종족 {SPECIES.find((s) => s.id === game.world.species)?.name ?? "알 수 없음"} · 땅 번호 {game.world.seed}
           </p>
           <div className="row">
+            <button
+              aria-pressed={sound.enabled}
+              onClick={() => {
+                sound.enabled = !sound.enabled;
+                sound.wake();
+                setBeat((n) => n + 1);
+              }}
+            >
+              소리 {sound.enabled ? "켜짐" : "꺼짐"}
+            </button>
             {canDownload && <button onClick={exportFile}>저장 파일 내보내기</button>}
             <ImportButton onImport={importFile} />
             <button onClick={() => setSheet("restart")}>새 왕국</button>

@@ -9,7 +9,7 @@ import { Grid } from "../sim/world/grid";
 import type { NestPlan } from "../sim/world/nest";
 import type { Features } from "../sim/world/world";
 
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 const LAYERS = ["terrain", "dug", "explored", "hardness", "moisture", "resource"] as const;
 type Layer = (typeof LAYERS)[number];
 
@@ -17,8 +17,8 @@ type Layer = (typeof LAYERS)[number];
  * 시드만이 아니라 생성된 지형 전체를 담는다.
  * 나중에 생성 규칙이 바뀌어도 기존 왕국의 땅이 달라지지 않는다.
  */
-export interface SaveV4 {
-  version: 4;
+export interface SaveV5 {
+  version: 5;
   savedAt: number;
   tick: number;
   rng: number;
@@ -41,7 +41,7 @@ const MIGRATIONS: Record<number, (old: unknown) => unknown> = {
   1: (old) => ({ ...(old as object), version: 2, colony: null }),
   // 버전 2의 일꾼은 먹지도 늙지도 않았고, 여왕과 새끼가 없었다.
   2: (old) => {
-    const save = old as { colony: OldColony | null; world: SaveV4["world"] };
+    const save = old as { colony: OldColony | null; world: SaveV5["world"] };
     if (!save.colony) return { ...save, version: 3 };
     const { entrance: _, ...c } = save.colony;
     const n = c.ants.count;
@@ -82,7 +82,7 @@ const MIGRATIONS: Record<number, (old: unknown) => unknown> = {
     const world = { ...save.world, species: SPECIES[0]!.id };
     if (!save.colony) return { ...save, version: 4, world };
     const { plan, built, ordered, stats, ...rest } = save.colony;
-    const colony: ColonyData = {
+    const colony: ColonyV4 = {
       ...rest,
       rooms: plan && roomsFromPlan(plan, built, ordered),
       policy: "balanced",
@@ -90,18 +90,40 @@ const MIGRATIONS: Record<number, (old: unknown) => unknown> = {
     };
     return { ...save, version: 4, world, colony };
   },
+  // 버전 4에는 목표, 계절, 기록, 이름이 없었다. 이미 이룬 목표는 보상 없이 건너뛴다.
+  4: (old) => {
+    const save = old as { colony: ColonyV4 | null; world: SaveV5["world"]; tick: number };
+    if (!save.colony) return { ...save, version: 5 };
+    const { stats, ...rest } = save.colony;
+    const done = (rest.rooms?.list ?? []).filter((r) => r.state === "done");
+    const met = [stats.hatched > 0, stats.dug > 0 && stats.gathered > 0, done.length > 0, rest.ants.count >= 50, done.some((r) => r.kind === "queen")];
+    const first = met.indexOf(false);
+    const colony: ColonyData = {
+      ...rest,
+      goal: first < 0 ? met.length : first,
+      season: { clock: 0, passed: 0, eaten: 0, died: 0, empty: false },
+      journal: [{ tick: 0, kind: "founded" }],
+      names: {},
+      watched: [],
+      stats: { ...stats, giftSoil: 0, giftSpecial: 0 },
+    };
+    return { ...save, version: 5, colony };
+  },
 };
-type ColonyV3 = Omit<ColonyData, "rooms" | "policy" | "stats"> & {
+type ColonyV4 = Omit<ColonyData, "goal" | "season" | "journal" | "names" | "watched" | "stats"> & {
+  stats: Omit<ColonyData["stats"], "giftSoil" | "giftSpecial">;
+};
+type ColonyV3 = Omit<ColonyV4, "rooms" | "policy" | "stats"> & {
   plan: NestPlan | null;
   built: number;
   ordered: number;
-  stats: Omit<ColonyData["stats"], "spentSoil" | "spentSpecial">;
+  stats: Omit<ColonyV4["stats"], "spentSoil" | "spentSpecial">;
 };
 type OldColony = Omit<ColonyV3, "queen" | "brood" | "nextBroodId" | "plan" | "built" | "ordered"> & { entrance: number[] };
 
-export function toSave(game: Game, savedAt: number): SaveV4 {
+export function toSave(game: Game, savedAt: number): SaveV5 {
   const { grid, seed, species, start, rocks, waters, roots, deposits } = game.world;
-  const layers = Object.fromEntries(LAYERS.map((k) => [k, grid[k]])) as SaveV4["world"]["layers"];
+  const layers = Object.fromEntries(LAYERS.map((k) => [k, grid[k]])) as SaveV5["world"]["layers"];
   const { width, height, surfaceY } = grid;
   return structuredClone({
     version: SAVE_VERSION,
@@ -122,7 +144,7 @@ export function fromSave(raw: unknown, migrations = MIGRATIONS): Game {
     if (!up) throw new Error(`버전 ${data.version} 저장 파일은 불러올 수 없습니다.`);
     data = up(data) as { version: number };
   }
-  const { world: w, rng, tick, colony } = data as SaveV4;
+  const { world: w, rng, tick, colony } = data as SaveV5;
   if (!w?.layers || !w.start) throw new Error("저장 파일이 손상되었습니다.");
   const grid = new Grid(w.width, w.height, w.surfaceY);
   for (const k of LAYERS) {

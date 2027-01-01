@@ -9,8 +9,8 @@ const ABOUT: Record<RoomInfo["kind"], string> = {
   queen: "여왕이 머물며 알을 낳습니다",
   nursery: "알과 유충을 돌봅니다",
   storage: "먹이를 쌓아 둡니다",
-  rest: "일꾼이 쉬는 곳입니다",
-  waste: "죽은 개미와 쓰레기를 모읍니다",
+  rest: "일꾼이 쉬는 곳입니다. 다른 방보다 정원을 많이 늘립니다",
+  waste: "쓰레기를 모읍니다. 개미가 100마리를 넘었는데 없으면 산란이 느려집니다",
 };
 const KINDS = Object.keys(BUILD.sizes) as BuildKind[];
 
@@ -45,6 +45,12 @@ export function RoomPanel({ room, send, onClose }: { room: RoomInfo; send: (c: C
         )}
         <dt>개미</dt>
         <dd>{room.ants}마리</dd>
+        {room.lodging > 0 && (
+          <>
+            <dt>왕국 정원</dt>
+            <dd>+{room.lodging}</dd>
+          </>
+        )}
       </dl>
       {!building && (
         <button className="go" disabled={expand.problem !== undefined} onClick={() => send({ type: "expand", room: room.id })}>

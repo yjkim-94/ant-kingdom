@@ -11,6 +11,7 @@ import { SurfaceView } from "../render/surface";
 import { TerrainView } from "../render/terrain";
 import { ThingsView } from "../render/things";
 import type { BuildKind } from "../config/build";
+import { NameTags } from "../render/nametags";
 import { RoomLabels } from "../render/labels";
 import type { AntInfo, Blueprint, RoomInfo } from "../sim/colony";
 import { FixedClock } from "../sim/core/clock";
@@ -60,6 +61,7 @@ export class GameView {
   /** 그림의 시간. 일시정지하면 멈춘다. */
   private pictureMs = 0;
   private readonly labels: RoomLabels;
+  private readonly tags: NameTags;
   private readonly overlay = new Graphics();
   private readonly ring = new Graphics();
   private tool: Tool = "look";
@@ -84,6 +86,7 @@ export class GameView {
     this.ants = new AntView(grid);
     this.things = new ThingsView(game.colony);
     this.labels = new RoomLabels(game.colony);
+    this.tags = new NameTags(game.colony);
     this.items = new ItemsView(game.colony);
     this.surface = new SurfaceView(grid, game.colony);
     this.glow = new GlowView(grid);
@@ -91,7 +94,7 @@ export class GameView {
     this.ring.visible = false;
     // 지도 밖: 위로는 하늘, 아래로는 깊은 땅이 이어진다.
     const beyond = new Graphics().rect(0, -80, grid.width, 80.1).fill(0xa3d2d9).rect(0, grid.height - 0.1, grid.width, 90).fill(0x1d1510);
-    stage.addChild(beyond, this.surface.back, this.terrain.view, this.glow.view, this.surface.mound, this.surface.front, this.things.back, this.items.heaps, this.ring, this.ants.view, this.items.brood, this.fog.view, this.things.marks, this.overlay, this.labels.view);
+    stage.addChild(beyond, this.surface.back, this.terrain.view, this.glow.view, this.surface.mound, this.surface.front, this.surface.snow, this.things.back, this.items.heaps, this.ring, this.ants.view, this.items.brood, this.fog.view, this.things.marks, this.overlay, this.labels.view, this.tags.view);
     this.camera = new Camera(app.canvas, stage, grid.width, grid.height);
     this.camera.onTap = (x, y) => this.tap(x, y);
     this.camera.onPaint = (x, y) => game.send({ type: "mark", x: Math.floor(x), y: Math.floor(y), on: this.tool === "dig" });
@@ -123,6 +126,17 @@ export class GameView {
   }
   setSpeed(speed: number): void {
     this.clock.speed = speed;
+  }
+  /** 그 개미를 고르고 화면 가운데로 옮긴다. */
+  follow(id: number): void {
+    const i = this.game.colony.ants.indexOf(id);
+    if (i < 0) return;
+    this.setTool("look");
+    this.selected = id;
+    this.room = 0;
+    const p = this.ants.at(i);
+    this.camera.centerOn(p.x, p.y);
+    this.report();
   }
   deselect(): void {
     this.selected = 0;
@@ -243,6 +257,7 @@ export class GameView {
       this.terrain.setRooms(colony.rooms.done);
     }
     this.surface.update(now);
+    this.surface.weather(colony.winter, this.pictureMs);
     this.things.update();
     this.items.update();
     const stand = queenStand(this.game.world.grid, colony.queen);
@@ -255,6 +270,7 @@ export class GameView {
       this.report();
     }
     this.labels.update(this.camera.zoom);
+    this.tags.update(this.camera.zoom, (k) => this.ants.at(k));
     this.app.render();
   };
 }

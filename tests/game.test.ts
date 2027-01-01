@@ -69,7 +69,7 @@ describe("저장", () => {
     const before = Game.create(3);
     run(before, 4000);
     const save = toSave(before, 0);
-    const { queen, brood, nextBroodId, rooms, policy, ...colony } = save.colony!;
+    const { queen, brood, nextBroodId, rooms, policy, goal, season, journal, names, watched, ...colony } = save.colony!;
     const { amount, age, life, hunger, size, ...ants } = colony.ants;
     // 버전 2의 개미는 한 번에 한 칸만 날랐고 새끼를 나르지 않았다.
     const load = ants.load.map((k) => (k === 4 || k === 5 ? 0 : k));
@@ -86,8 +86,11 @@ describe("저장", () => {
     const before = Game.create(3);
     run(before, 9000);
     const save = toSave(before, 0);
-    const { rooms, policy, stats, ...rest } = save.colony!;
-    const { spentSoil, spentSpecial, ...oldStats } = stats;
+    const { rooms, policy, goal, season, journal, names, watched, stats, ...rest } = save.colony!;
+    // 목표 보상이 없던 때이므로 받은 만큼 흙더미와 자원에서 뺀다.
+    const { spentSoil, spentSpecial, giftSoil, giftSpecial, ...oldStats } = stats;
+    oldStats.dug += giftSoil;
+    rest.stock = { ...rest.stock, special: rest.stock.special - giftSpecial };
     const list = rooms!.list;
     const plan = { entrance: rooms!.entrance, chambers: list, links: [] };
     const count = (...states: string[]) => list.filter((r) => states.includes(r.state)).length;
@@ -99,6 +102,19 @@ describe("저장", () => {
     run(g, 6000);
     expect(violations(g.colony)).toEqual([]);
     expect(g.colony.rooms.done.length).toBeGreaterThan(count("done"));
+  });
+
+  it("버전 4의 왕국은 이미 이룬 목표를 건너뛰고 첫 겨울까지 온전한 시간을 받는다", () => {
+    const before = Game.create(3);
+    run(before, 9000);
+    const save = toSave(before, 0);
+    const { goal, season, journal, names, watched, stats, ...rest } = save.colony!;
+    const { giftSoil, giftSpecial, ...oldStats } = stats;
+    const g = fromSave(structuredClone({ ...save, version: 4, colony: { ...rest, stats: oldStats } }));
+    expect(g.colony.goal).toBe(goal);
+    expect(g.colony.season).toMatchObject({ clock: 0, passed: 0 });
+    run(g, 200);
+    expect(g.colony.stats.giftSoil).toBe(0);
   });
 
   it("모르는 형식, 미래 버전, 손상된 파일은 거절한다", () => {

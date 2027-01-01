@@ -116,7 +116,13 @@ export class Rooms {
   }
 
   get housing(): number {
-    return Math.floor(LIFE.housing.base + this.cells.length * LIFE.housing.perCell);
+    const { base, tunnel } = LIFE.housing;
+    return Math.floor(base + this.cells.length * tunnel + this.done.reduce((n, r) => n + this.lodging(r), 0));
+  }
+  /** 방이 통로보다 더 재우는 수 */
+  lodging(r: Room): number {
+    const { tunnel, room, rest } = LIFE.housing;
+    return r.cells.length * ((r.kind === "rest" ? rest : room) - tunnel);
   }
   get storage(): number {
     return Math.floor(LIFE.storage.base + this.area("storage") * LIFE.storage.perCell);

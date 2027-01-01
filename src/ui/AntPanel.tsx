@@ -1,4 +1,6 @@
 import { Icon } from "./Icon";
+import { useState } from "react";
+import type { Command } from "../sim/game";
 import type { AntInfo } from "../sim/colony";
 import { Load } from "../sim/ants/ants";
 
@@ -29,14 +31,15 @@ const GOAL: Record<AntInfo["goal"], string> = {
 };
 const CARRY = { [Load.None]: "없음", [Load.Food]: "먹이", [Load.Soil]: "흙", [Load.Special]: "특수 자원", [Load.Brood]: "새끼", [Load.Waste]: "폐기물" };
 
-export function AntPanel({ ant, onClose }: { ant: AntInfo; onClose: () => void }) {
+export function AntPanel({ ant, send, onClose }: { ant: AntInfo; send: (c: Command) => void; onClose: () => void }) {
+  const [draft, setDraft] = useState<string>();
   const eager = ant.threshold < 0.33 ? "부지런함" : ant.threshold < 0.67 ? "보통" : "느긋함";
   const age = ant.age < 0.33 ? "젊음" : ant.age < 0.7 ? "한창때" : "늙음";
   const hunger = ant.hunger < 0.5 ? "배부름" : ant.hunger < 0.9 ? "출출함" : "배고픔";
   return (
     <aside className="panel" aria-label="개미 상세정보">
       <h2>
-        <Icon name="ant" size={20} /> 일꾼 {ant.id}번
+        <Icon name="ant" size={20} /> {ant.name ?? `일꾼 ${ant.id}번`}
       </h2>
       <button className="close" aria-label="닫기" onClick={onClose}>
         <Icon name="close" size={18} />
@@ -60,6 +63,24 @@ export function AntPanel({ ant, onClose }: { ant: AntInfo; onClose: () => void }
         <dt>나른 횟수</dt>
         <dd>{ant.trips}번</dd>
       </dl>
+      {draft === undefined ? (
+        <button onClick={() => setDraft(ant.name ?? "")}>이름 짓기</button>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            send({ type: "name", ant: ant.id, name: draft });
+            setDraft(undefined);
+          }}
+        >
+          <input id="ant-name" aria-label="이름" autoFocus maxLength={8} value={draft} onChange={(e) => setDraft(e.target.value)} />
+          <button className="go">정하기</button>
+        </form>
+      )}
+      <button aria-pressed={ant.watched} onClick={() => send({ type: "watch", ant: ant.id, on: !ant.watched })}>
+        <Icon name="star" size={17} /> {ant.watched ? "지켜보는 중" : "지켜보기"}
+      </button>
+      {ant.watched && <p className="small">지켜보는 개미는 세 배 오래 삽니다</p>}
     </aside>
   );
 }

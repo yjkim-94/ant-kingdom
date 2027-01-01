@@ -154,6 +154,7 @@ describe("작업의 복구와 교대", () => {
     const g = Game.create(2);
     const c = g.colony;
     run(g, 6 * MIN);
+    c.watched.clear(); // 지켜보는 개미는 오래 산다
     for (let i = 0; i < 5; i++) c.ants.life[i] = c.ants.age[i]! + 1;
     run(g, 2 * MIN);
     expect(c.stats.died).toBeGreaterThanOrEqual(5);

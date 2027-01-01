@@ -10,7 +10,7 @@ export const LIFE = {
   /** 일꾼의 수명(틱) */
   lifespan: { min: 22000, max: 34000 },
   hunger: {
-    /** 먹이 하나로 버티는 시간(틱) */
+    /** 배부른 상태에서 완전히 배고파질 때까지의 시간(틱). 실제로는 eatAt에서 먹으므로 그 비율만큼 자주 먹는다 */
     perFood: 4200,
     /** 이만큼 배고프면 쉴 때 먹는다 */
     eatAt: 0.5,
@@ -31,8 +31,10 @@ export const LIFE = {
   },
   /** 시작 방에서 돌볼 수 있는 새끼 수와, 육아실 한 칸이 더하는 수 */
   brood: { base: 8, perCell: 0.55 },
-  /** 살 수 있는 개미 수 = base + 굴의 칸 수 × perCell */
-  housing: { base: 6, perCell: 0.26 },
+  /** 살 수 있는 개미 수 = base + 칸 수 × 그 칸의 값. 통로보다 방이, 방 중에서는 휴게실이 많이 재운다 */
+  housing: { base: 8, tunnel: 0.18, room: 0.31, rest: 0.5 },
+  /** 폐기물방 없이 일꾼이 이만큼 넘으면 둥지가 지저분해져 산란이 느려진다 */
+  dirty: { workers: 100, laying: 1.15 },
   storage: { base: 40, perCell: 2.4 },
   /** 이 비율만큼 차면 다음 방을 판다 */
   grow: { crowd: 0.72, food: 0.9, workers: 4 },
